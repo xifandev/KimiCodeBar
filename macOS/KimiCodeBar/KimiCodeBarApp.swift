@@ -1179,7 +1179,12 @@ struct KimiMenu: View {
         VStack(spacing: 14) {
             // Header
             HStack(spacing: 12) {
-                AnimatedKimiCodeLogo(width: 44, isAnimating: isMenuVisible)
+                // logo 是 NSViewRepresentable（CALayer 动画），SwiftUI 的 onHover
+                // 在平台桥接视图上不触发；叠一层透明原生视图承接命中测试。
+                ZStack {
+                    AnimatedKimiCodeLogo(width: 44, isAnimating: isMenuVisible)
+                    Color.clear
+                }
                     #if DEBUG
                     .overlay(alignment: .bottomTrailing) {
                         Text("DEV")
@@ -1194,7 +1199,9 @@ struct KimiMenu: View {
                                 Capsule().stroke(.white, lineWidth: 1)
                             )
                             .offset(x: 5, y: 3)
+                            .allowsHitTesting(false)
                     }
+                    .contentShape(Rectangle())
                     .onHover { hovering in
                         withAnimation(.easeOut(duration: 0.12)) {
                             isHoveredDevLogo = hovering
