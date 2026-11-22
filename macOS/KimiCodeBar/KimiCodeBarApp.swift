@@ -1181,10 +1181,12 @@ struct KimiMenu: View {
             HStack(spacing: 12) {
                 // logo 是 NSViewRepresentable（CALayer 动画），SwiftUI 的 onHover
                 // 在平台桥接视图上不触发；叠一层透明原生视图承接命中测试。
+                // 透明层必须锁定尺寸：Color.clear 默认贪心扩张，会挤截标题文字。
                 ZStack {
                     AnimatedKimiCodeLogo(width: 44, isAnimating: isMenuVisible)
                     Color.clear
                 }
+                .frame(width: 44, height: 44 * 22 / 32)
                     #if DEBUG
                     .overlay(alignment: .bottomTrailing) {
                         Text("DEV")
@@ -1207,18 +1209,6 @@ struct KimiMenu: View {
                             isHoveredDevLogo = hovering
                         }
                     }
-                    // 构建信息气泡：logo 贴面板左缘，左侧放不下，
-                    // 改为角标正下方弹出、箭头指向 DEV 角标。
-                    // 不用系统 popover——它会抢焦点导致 MenuBarExtra 面板整体关闭。
-                    .overlay(alignment: .topLeading) {
-                        if isHoveredDevLogo {
-                            DevBuildInfoBubble()
-                                .offset(x: -8, y: 50)
-                                .allowsHitTesting(false)
-                                .transition(.opacity)
-                        }
-                    }
-                    .zIndex(10)
                     #endif
 
                 Text("KimiCodeBar")
@@ -1344,6 +1334,20 @@ struct KimiMenu: View {
                 AppUpdateRow()
             }
         }
+        #if DEBUG
+        // 构建信息气泡挂在面板整体层级：overlay 画在所有子视图（含账号卡片）之上。
+        // 挂在 header 子树里会被后画的卡片盖住；logo 贴面板左缘，左侧放不下，
+        // 故角标正下方弹出、箭头指向 DEV 角标。
+        // 不用系统 popover——它会抢焦点导致 MenuBarExtra 面板整体关闭。
+        .overlay(alignment: .topLeading) {
+            if isHoveredDevLogo {
+                DevBuildInfoBubble()
+                    .offset(x: -8, y: 40)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        #endif
         .padding(16)
         .frame(width: 340)
         .background(Color.kimiPanelBackground)
