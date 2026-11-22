@@ -1035,6 +1035,70 @@ struct AppUpdateRow: View {
 
 // MARK: - 主面板
 
+#if DEBUG
+// MARK: - DEV 构建信息气泡
+
+/// 悬停面板头部 DEV 角标时展示：版本号、编译时间、Bundle ID。
+/// 编译时间取主可执行文件修改时间（即本次链接时刻），
+/// 频繁 Debug 迭代时用来分辨当前运行的是哪次构建。
+private struct DevBuildInfoBubble: View {
+    @StateObject private var languageManager = LanguageManager.shared
+
+    private static let buildTime: String = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        guard let url = Bundle.main.executableURL,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let date = attributes[.modificationDate] as? Date else { return "—" }
+        return formatter.string(from: date)
+    }()
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DevBubbleArrow()
+                .fill(Color.black.opacity(0.85))
+                .frame(width: 10, height: 5)
+                .padding(.leading, 37)
+            VStack(alignment: .leading, spacing: 3) {
+                row(languageManager.tr("版本"), value: version)
+                row(languageManager.tr("编译时间"), value: Self.buildTime)
+                row(languageManager.tr("标识"), value: Bundle.main.bundleIdentifier ?? "—")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.black.opacity(0.85))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    private func row(_ label: String, value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.6))
+            Text(value)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+private struct DevBubbleArrow: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+#endif
+
 struct KimiMenu: View {
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
@@ -1042,6 +1106,9 @@ struct KimiMenu: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHoveredUpdateLog = false
     @State private var isMenuVisible = false
+    #if DEBUG
+    @State private var isHoveredDevLogo = false
+    #endif
     @State private var showUpdateAlert = false
     @State private var kimiServerOperation: KimiServerOperation = .none
     @State private var isKimiServerRestartHintDismissed = false
@@ -1128,6 +1195,23 @@ struct KimiMenu: View {
                             )
                             .offset(x: 5, y: 3)
                     }
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            isHoveredDevLogo = hovering
+                        }
+                    }
+                    // 构建信息气泡：logo 贴面板左缘，左侧放不下，
+                    // 改为角标正下方弹出、箭头指向 DEV 角标。
+                    // 不用系统 popover——它会抢焦点导致 MenuBarExtra 面板整体关闭。
+                    .overlay(alignment: .topLeading) {
+                        if isHoveredDevLogo {
+                            DevBuildInfoBubble()
+                                .offset(x: -8, y: 50)
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                        }
+                    }
+                    .zIndex(10)
                     #endif
 
                 Text("KimiCodeBar")
