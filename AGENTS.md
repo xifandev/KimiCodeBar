@@ -24,8 +24,9 @@
 
 - 写完代码后只做临时编译验证（`xcodebuild build` 确认编译通过）。
 - Debug/Release 已分叉（独立 Bundle ID、Debug 带 DEV 角标），本地产物与正式安装版完全隔离，**不需要清理临时构建产物**。
-- 不需要运行测试、也不需要启动 App 验证——维护者会自己用 Xcode 构建运行。
+- 不需要运行测试，也不做自动化 UI 验证——界面效果由维护者实际查看确认，构建通过不代表视觉验证。
 - **构建 Dev 版（Debug）前先检测并退出正在运行的 Dev 进程**：`pgrep -x "KimiCodeBar Dev"` 命中时，先 `osascript -e 'tell application "KimiCodeBar Dev" to quit'` 优雅退出并确认进程消失，再执行构建；优雅退出无效时才 `pkill -x "KimiCodeBar Dev"`（Dev 为本地调试进程，凭据已实时落盘，退出不丢数据）。原因：macOS 下构建不会替换内存中的旧进程，再点 Launchpad/图标只会激活旧进程，维护者会误以为新代码没生效。
+- **Dev 版构建完成后自动启动新产物**：`open` DerivedData 下 `Build/Products/Debug/KimiCodeBar Dev.app` 的实际路径，免去维护者手动打开。上一条已确保旧进程退出，故启动的必然是新二进制；启动后 App 驻留菜单栏，维护者点菜单栏图标打开面板即可。
 - **代码没变就不重复构建**：工作区干净且所有源文件修改时间早于产物主二进制链接时间（`stat` 查看 `Contents/MacOS/` 下主可执行文件）时，现有产物即最新代码，直接让维护者启动即可。Dev 版悬停 DEV 角标的气泡会显示编译时间，可供维护者核对运行的是哪次构建。
 
 ## 可点击元素反馈规范
