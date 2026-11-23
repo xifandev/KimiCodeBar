@@ -272,6 +272,7 @@ final class WorkBuddyService {
 
     // MARK: - 每日签到
 
+
     /// 今日日期字符串（北京时间 yyyy-MM-dd）
     static func todayString() -> String {
         let f = DateFormatter()
@@ -294,7 +295,8 @@ final class WorkBuddyService {
 
         let data: Data
         do {
-            (data, _) = try await session.data(for: makeRequest(path: "/v2/billing/meter/daily-checkin", cred: cred))
+            let (raw, _) = try await session.data(for: makeRequest(path: "/v2/billing/meter/daily-checkin", cred: cred))
+            data = raw
         } catch {
             return (false, false, error.localizedDescription)
         }

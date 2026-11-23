@@ -7,6 +7,7 @@ import CoreFoundation
 import CryptoKit
 import LocalAuthentication
 
+
 // MARK: - Qoder CN 积分
 
 struct QoderCredits: Equatable, Sendable {
@@ -209,11 +210,15 @@ final class QoderService {
     }
 
     /// 查询活动状态后仅领取明确可领的积分福利；不重复领取已完成活动。
+    /// 活动列表与领取请求携带客户端身份 + 设备风控身份（与官方客户端同源）：
+    /// 服务端只向带风控身份的请求下发每日积分活动。
     func checkin(credential: QoderCredential) async -> QoderCheckinOutcome {
         do {
+            let headers = await campaignHeaders(uid: credential.uid)
             let campaignsPayload = try await requestJSON(
                 credential: credential,
-                path: "/sash/api/v1/me/campaigns?clientType=10"
+                path: "/sash/api/v1/me/campaigns?clientType=10",
+                extraHeaders: headers
             )
             guard let campaigns = campaignsPayload["campaigns"] as? [[String: Any]] else {
                 return .noCampaign
@@ -232,7 +237,8 @@ final class QoderService {
                 let result = try await requestJSON(
                     credential: credential,
                     path: "/sash/api/v1/me/campaigns/\(escapedID)/claim",
-                    method: "POST"
+                    method: "POST",
+                    extraHeaders: headers
                 )
                 let resultAmount = numericValue(result["benefit"] as? [String: Any], keys: ["amount"])
                     ?? numericValue(campaign["benefit"] as? [String: Any], keys: ["amount"])
@@ -248,9 +254,9 @@ final class QoderService {
     }
 
     /// 带凭证身份的请求：解本地密文取 token 后调用底层 requestJSON。
-    private func requestJSON(credential: QoderCredential, path: String, method: String = "GET") async throws -> [String: Any] {
+    private func requestJSON(credential: QoderCredential, path: String, method: String = "GET", extraHeaders: [String: String]? = nil) async throws -> [String: Any] {
         let token = try accessToken(from: credential.authSnapshot)
-        return try await requestJSON(path: path, token: token, method: method)
+        return try await requestJSON(path: path, token: token, method: method, extraHeaders: extraHeaders)
     }
 
     // MARK: - 登录态解密
@@ -478,6 +484,115 @@ final class QoderService {
         return "0.5.6"
     }
 
+    // MARK: - 设备风控身份
+
+    private struct RiskIdentity {
+        let machineToken: String
+        let machineCode: String
+        let machineType: String
+    }
+
+    private static let riskLock = NSLock()
+    private static var riskCache: [String: (identity: RiskIdentity, at: Date)] = [:]
+
+    /// 与官方客户端同源：调客户端自带 runtime-info 生成设备风控身份（国内版 env=0，uid 经 stdin 传入）。
+    /// 客户端每 60±5 分钟刷新一次，这里保守缓存 50 分钟；生成失败返回 nil，降级为仅客户端身份请求。
+    private static func riskIdentity(uid: String) async -> RiskIdentity? {
+        riskLock.lock()
+        if let hit = riskCache[uid], Date().timeIntervalSince(hit.at) < 50 * 60 {
+            riskLock.unlock()
+            return hit.identity
+        }
+        riskLock.unlock()
+        let identity = await Task.detached(priority: .utility) { () -> RiskIdentity? in
+            let exe = URL(fileURLWithPath: "/Applications/Qoder CN.app/Contents/Resources/umid/runtime-info")
+            guard FileManager.default.isExecutableFile(atPath: exe.path) else { return nil }
+            let process = Process()
+            process.executableURL = exe
+            process.arguments = ["0", "--account-stdin"]
+            let stdinPipe = Pipe()
+            let stdoutPipe = Pipe()
+            process.standardInput = stdinPipe
+            process.standardOutput = stdoutPipe
+            process.standardError = Pipe()
+            do { try process.run() } catch { return nil }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 25) {
+                if process.isRunning { process.terminate() }
+            }
+            let body = (try? JSONSerialization.data(withJSONObject: ["account": uid])) ?? Data()
+            stdinPipe.fileHandleForWriting.write(body + Data("\n".utf8))
+            try? stdinPipe.fileHandleForWriting.close()
+            let out = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            guard let newline = out.firstIndex(of: 0x0a),
+                  let object = try? JSONSerialization.jsonObject(with: out[..<newline]) as? [String: Any],
+                  let token = object["machineToken"] as? String, !token.isEmpty,
+                  let code = object["machineCode"] as? String, !code.isEmpty,
+                  let type = object["machineType"] as? String, !type.isEmpty else { return nil }
+            return RiskIdentity(machineToken: token, machineCode: code, machineType: type)
+        }.value
+        if let identity {
+            riskLock.lock()
+            riskCache[uid] = (identity, Date())
+            riskLock.unlock()
+        }
+        return identity
+    }
+
+    /// 活动列表 / 领取专用的客户端身份 + 设备风控身份头（对齐 Qoder App createAuthorizedHeaders）。
+    private func campaignHeaders(uid: String) async -> [String: String] {
+        var headers: [String: String] = [
+            "Cosy-MachineOS": Self.machineOS(),
+            "Cosy-MachineId": Self.machineId(),
+        ]
+        if let host = Self.machineHostname() { headers["Cosy-MachineHostname"] = host }
+        if let risk = await Self.riskIdentity(uid: uid) {
+            headers["Cosy-MachineToken"] = risk.machineToken
+            headers["Cosy-MachineCode"] = risk.machineCode
+            headers["Cosy-MachineType"] = risk.machineType
+        }
+        return headers
+    }
+
+    private static func machineOS() -> String {
+        #if arch(arm64)
+        return "aarch64_darwin"
+        #else
+        return "x86_64_darwin"
+        #endif
+    }
+
+    /// 优先复用客户端的 auth.machine-id，使服务端设备归属与官方客户端一致；缺失时本地生成并持久化。
+    private static func machineId() -> String {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let clientID = support.appendingPathComponent("com.qodercn.app.stable/auth.machine-id")
+        if let id = (try? String(contentsOf: clientID, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !id.isEmpty { return id }
+        let own = KimiAccountStore.credentialsFileURL().deletingLastPathComponent()
+            .appendingPathComponent("qoder-machine-id")
+        if let id = (try? String(contentsOf: own, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !id.isEmpty { return id }
+        let id = UUID().uuidString.lowercased()
+        try? id.write(to: own, atomically: true, encoding: .utf8)
+        return id
+    }
+
+    /// 与客户端一致的主机名清洗：可打印 ASCII 保留，其余替换为 '-'，超长截断附短哈希。
+    private static func machineHostname() -> String? {
+        let raw = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let printable = { (v: UInt32) in (0x21...0x7e).contains(v) || v == 0x20 }
+        var name = raw.unicodeScalars.allSatisfy({ printable($0.value) })
+            ? raw
+            : raw.unicodeScalars.map { printable($0.value) ? String($0) : "-" }.joined()
+        while name.contains("--") { name = name.replacingOccurrences(of: "--", with: "-") }
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if name.count > 96 {
+            let hash = SHA256.hash(data: Data(raw.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+            name = String(name.prefix(87)) + "-" + hash
+        }
+        return name.isEmpty ? nil : name
+    }
+
     private func fetchProfile(token: String) async throws -> QoderAccountProfile {
         let payload = try await requestJSON(path: "/api/v1/userinfo", token: token)
         let uid = stringValue(payload, keys: ["uid", "userId", "user_id", "id"])
@@ -494,7 +609,8 @@ final class QoderService {
         token: String?,
         method: String = "GET",
         body: [String: Any]? = nil,
-        clientType: String = "10"
+        clientType: String = "10",
+        extraHeaders: [String: String]? = nil
     ) async throws -> [String: Any] {
         guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else { throw QoderError.invalidResponse }
         var request = URLRequest(url: url)
@@ -506,6 +622,9 @@ final class QoderService {
         request.setValue("macos", forHTTPHeaderField: "Cosy-MachineOS")
         request.setValue("Qoder", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (name, value) in extraHeaders ?? [:] {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         if let body {
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -709,7 +828,8 @@ final class QoderAccountManager: ObservableObject {
                 guard let account = pending.first, let credential = account.qoderCredential else { return }
                 attemptedThisPass.insert(account.id)
                 var didClaim = false
-                switch await QoderService.shared.checkin(credential: credential) {
+                let outcome = await QoderService.shared.checkin(credential: credential)
+                switch outcome {
                 case .claimed:
                     didClaim = true
                     KimiAccountStore.shared.updateQoderCheckinDate(id: account.id, date: today)
