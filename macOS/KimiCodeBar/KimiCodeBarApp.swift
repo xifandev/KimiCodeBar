@@ -2286,6 +2286,8 @@ private struct WorkBuddyCard: View {
     @State private var isHoveredLaunch = false
     /// 复制手机号的轻提示（由卡片级 overlay 渲染，避免被卡片圆角裁剪）
     @State private var showCopiedToast = false
+    /// 悬停整卡时展示签到问题气泡
+    @State private var isHoveredCard = false
 
     private var credits: WorkBuddyCredits? {
         model.accountWorkBuddyCredits[account.id]
@@ -2331,7 +2333,6 @@ private struct WorkBuddyCard: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
-                    .help(checkinWarning)
             }
 
             // 备注手机号：手机图标，点击复制并弹轻提示
@@ -2400,7 +2401,19 @@ private struct WorkBuddyCard: View {
         .padding(.vertical, 12)
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .modifier(OptionalHelp(text: checkinWarning))
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
+        }
+        // 签到问题气泡：卡片上方浮出，zIndex 保证盖住相邻卡片；不拦截点击
+        .overlay(alignment: .topTrailing) {
+            if isHoveredCard, let checkinWarning {
+                CheckinInfoBubble(message: checkinWarning)
+                    .offset(x: -8, y: -30)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .zIndex(isHoveredCard ? 1 : 0)
         // 复制轻提示：渲染在卡片级 overlay（位于 clipShape 之外，不会被圆角裁掉），
         // 盖在积分区上方，1.2 秒自动消失
         .overlay(alignment: .trailing) {
@@ -2429,11 +2442,21 @@ private struct WorkBuddyCard: View {
     }
 }
 
-/// 仅有文案时才挂悬停提示（.help 传空串会弹出空气泡）
-private struct OptionalHelp: ViewModifier {
-    let text: String?
-    func body(content: Content) -> some View {
-        if let text { content.help(text) } else { content }
+/// 签到状态悬停气泡：MenuBarExtra 面板里系统 .help / popover 不生效
+/// （popover 还会抢焦点关面板），故与复制轻提示 / DEV 角标气泡同款自定义 overlay。
+private struct CheckinInfoBubble: View {
+    let message: String
+    var body: some View {
+        Text(message)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 280, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.85))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -2449,6 +2472,8 @@ private struct QoderCNCard: View {
     @State private var isHoveredLaunch = false
     /// 复制手机号的轻提示（由卡片级 overlay 渲染，避免被卡片圆角裁剪）
     @State private var showCopiedToast = false
+    /// 悬停整卡时展示签到状态气泡
+    @State private var isHoveredCard = false
 
     private var credits: QoderCredits? { manager.credits[account.id] }
     private var error: String? { manager.errors[account.id] }
@@ -2493,12 +2518,10 @@ private struct QoderCNCard: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
-                    .help(checkinError)
             } else if let checkinBlocked {
                 Image(systemName: "info.circle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.kimiTextTertiary)
-                    .help(checkinBlocked)
             }
 
             // 备注手机号：手机图标，点击复制并弹轻提示（与 WorkBuddy 卡一致）
@@ -2560,7 +2583,19 @@ private struct QoderCNCard: View {
         .padding(.vertical, 12)
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .modifier(OptionalHelp(text: checkinError ?? checkinBlocked))
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
+        }
+        // 签到状态气泡：卡片上方浮出，zIndex 保证盖住相邻卡片；不拦截点击
+        .overlay(alignment: .topTrailing) {
+            if isHoveredCard, let message = checkinError ?? checkinBlocked {
+                CheckinInfoBubble(message: message)
+                    .offset(x: -8, y: -30)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .zIndex(isHoveredCard ? 1 : 0)
         // 复制轻提示：渲染在卡片级 overlay（位于 clipShape 之外，不会被圆角裁掉），1.2 秒自动消失
         .overlay(alignment: .trailing) {
             if showCopiedToast {
