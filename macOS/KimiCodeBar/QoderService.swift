@@ -691,6 +691,10 @@ final class QoderAccountManager: ObservableObject {
         store.updateQoderCredential(id: account.id, credential: credential)
     }
 
+    /// 签到调度链：本地日期只记录「本 App 成功领取过」，仅用于跳过重复探测，
+    /// 不假设服务端刷新时刻——刷新时间调整时靠每轮探测自动适应。
+    /// 未成功领取的账号每个刷新周期重新探测：服务端放行就领，否则等下轮。
+    /// 领取动作账号间随机间隔 3~10 分钟防风控；纯探测（GET）只间隔 3~10 秒。
     private func startCheckinChain() {
         guard checkinTask == nil else { return }
         checkinTask = Task { @MainActor in
@@ -704,11 +708,14 @@ final class QoderAccountManager: ObservableObject {
                 }
                 guard let account = pending.first, let credential = account.qoderCredential else { return }
                 attemptedThisPass.insert(account.id)
+                var didClaim = false
                 switch await QoderService.shared.checkin(credential: credential) {
-                case .claimed, .alreadyClaimed:
+                case .claimed:
+                    didClaim = true
                     KimiAccountStore.shared.updateQoderCheckinDate(id: account.id, date: today)
                     checkinErrors.removeValue(forKey: account.id)
-                case .noCampaign:
+                case .alreadyClaimed, .noCampaign:
+                    // 「不可领」可能是刷新前的昨日状态，写日期会把漏签固化为「今日已签」
                     checkinErrors.removeValue(forKey: account.id)
                 case .failed(let message):
                     checkinErrors[account.id] = message
@@ -718,19 +725,17 @@ final class QoderAccountManager: ObservableObject {
                         && !attemptedThisPass.contains($0.id)
                 }
                 guard !remaining.isEmpty else { return }
-                let delay = Double.random(in: 3...10) * 60
+                let delay = didClaim ? Double.random(in: 3...10) * 60 : Double.random(in: 3...10)
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
         }
     }
 
-    /// 签到日分界为北京时间 10:00（服务端每日 10:00 刷新福利，领取后 30 天有效）。
-    /// 若按 0 点分界，凌晨会把「昨日已领」误判为今日已签，导致 10 点刷新后漏签。
+    /// 北京时间自然日，仅作「成功领取过」的跳过标记，不代表服务端刷新边界。
     private static func todayString() -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 60 * 60)!
-        let shifted = Date().addingTimeInterval(-10 * 60 * 60)
-        let components = calendar.dateComponents([.year, .month, .day], from: shifted)
+        let components = calendar.dateComponents([.year, .month, .day], from: Date())
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 }
