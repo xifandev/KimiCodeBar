@@ -7197,12 +7197,11 @@ final class KimiCodeBarModel: ObservableObject {
 
     /// WorkBuddy 每日签到调度链（防风控设计）：
     /// 串行后台任务，每轮从磁盘读最新账号，找第一个「今日未成功签到」的 WorkBuddy
-    /// 账号调服务端幂等签到接口。本地日期只记录「本 App 成功签到过」，不假设服务端
-    /// 刷新时刻：服务端回「今日已签」可能是刷新前的昨日状态，只清错误、不写日期，
-    /// 下一轮重新探测，刷新时间调整不会导致漏签。
-    /// 签到成功或探测后若还有未签账号，随机睡 3~10 分钟再处理下一个（慢签防风控）；
-    /// 本轮全部尝试过即退出，等下次刷新再启动。App 退出后链随之中断，
-    /// 下次启动/刷新时按 lastCheckinDate 自动续签剩余账号（签到幂等，不会重复签）。
+    /// 账号调服务端幂等签到接口。服务端状态是唯一权威，本地日期只作展示记录、
+    /// 不做跳过依据：每轮全量探测，服务端回「今日已签」即确认本轮已完成（含手动签到），
+    /// 同步本地记录；刷新时刻调整时服务端状态自动翻转，不会漏签。
+    /// 新签到成功后账号间随机睡 3~10 分钟防风控；纯探测（服务端回已签）只睡 30~60 秒。
+    /// 本轮全部尝试过即退出，等下次刷新再启动。App 退出后链随之中断，下次启动自动续探。
     /// 失败原因记入 accountCheckinErrors 显示警示图标，lastCheckinDate 不更新，后续轮次自动重试。
     @MainActor
     private func startWorkBuddyCheckinChain() {
@@ -7214,8 +7213,7 @@ final class KimiCodeBarModel: ObservableObject {
                 let today = WorkBuddyService.todayString()
                 // 以磁盘最新数据为准：链运行期间 token / 签到日期可能已被自己或其他流程更新
                 let pending = KimiAccountStore.shared.freshAccounts()
-                    .filter { $0.provider == .workbuddy && $0.workBuddyCredential?.lastCheckinDate != today
-                        && !attemptedThisPass.contains($0.id) }
+                    .filter { $0.provider == .workbuddy && !attemptedThisPass.contains($0.id) }
                 guard let account = pending.first else { return }
                 attemptedThisPass.insert(account.id)
 
@@ -7225,20 +7223,24 @@ final class KimiCodeBarModel: ObservableObject {
                     self.accountCheckinDates[account.id] = today
                     self.accountCheckinErrors.removeValue(forKey: account.id)
                 } else if result.success {
-                    // 「已签」不写日期：避免把刷新前的昨日状态固化为「今日已签」
+                    // 服务端确认本轮已签（含手动签到）：同步本地记录，供展示与核对
+                    KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
+                    self.accountCheckinDates[account.id] = today
                     self.accountCheckinErrors.removeValue(forKey: account.id)
                 } else {
                     // 签到失败：记录原因，面板卡片显示警示图标；lastCheckinDate 未更新，后续轮次自动重试
                     self.accountCheckinErrors[account.id] = result.error ?? "未知错误"
                 }
 
-                // 还有未签账号时，随机睡 3~10 分钟再签下一个；没有则直接退出，等下次刷新再启动
+                // 还有未探测账号时继续：新签到睡 3~10 分钟防风控，纯探测睡 30~60 秒；
+                // 本轮全部尝试过即退出，等下次刷新再启动
                 let remaining = KimiAccountStore.shared.freshAccounts()
-                    .filter { $0.provider == .workbuddy && $0.workBuddyCredential?.lastCheckinDate != today
-                        && !attemptedThisPass.contains($0.id) }
+                    .filter { $0.provider == .workbuddy && !attemptedThisPass.contains($0.id) }
                 guard !remaining.isEmpty else { return }
-                let delayMinutes = Double.random(in: 3...10)
-                try? await Task.sleep(nanoseconds: UInt64(delayMinutes * 60 * 1_000_000_000))
+                let delaySeconds = (result.success && !result.already)
+                    ? Double.random(in: 3...10) * 60
+                    : Double.random(in: 30...60)
+                try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             }
         }
     }

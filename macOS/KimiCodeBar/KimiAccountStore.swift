@@ -109,7 +109,7 @@ struct WorkBuddyCredential: Codable, Equatable {
     var accountSnapshot: Data?
     /// auth 文件里完整的 auth 块原始 JSON
     var authSnapshot: Data?
-    /// 最近签到日期（北京时间 yyyy-MM-dd），nil 表示今日未签到
+    /// 最近一次服务端确认本轮已签的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
     var lastCheckinDate: String?
 
     var isApiKeyMode: Bool { accessToken.hasPrefix("ck_") }
@@ -122,6 +122,7 @@ struct QoderCredential: Codable, Equatable {
     /// 客户端 auth 文件密文快照
     var authSnapshot: Data
     var profileOverlaySnapshot: Data?
+    /// 最近一次服务端确认本轮已领的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
     var lastCheckinDate: String?
 }
 

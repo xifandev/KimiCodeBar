@@ -253,6 +253,7 @@ final class QoderService {
         }
     }
 
+
     /// 带凭证身份的请求：解本地密文取 token 后调用底层 requestJSON。
     private func requestJSON(credential: QoderCredential, path: String, method: String = "GET", extraHeaders: [String: String]? = nil) async throws -> [String: Any] {
         let token = try accessToken(from: credential.authSnapshot)
@@ -810,9 +811,11 @@ final class QoderAccountManager: ObservableObject {
         store.updateQoderCredential(id: account.id, credential: credential)
     }
 
-    /// 签到调度链：本地日期只记录「本 App 成功领取过」，仅用于跳过重复探测，
-    /// 不假设服务端刷新时刻——刷新时间调整时靠每轮探测自动适应。
-    /// 未成功领取的账号每个刷新周期重新探测：服务端放行就领，否则等下轮。
+    /// 签到调度链：服务端状态是唯一权威，本地日期只作展示记录、不做跳过依据。
+    /// 每个刷新周期全量探测（只读 GET）：CLAIMABLE 就领；CLAIMED 说明本轮已完成
+    /// （含用户在客户端手动领取），同步本地记录；无每日活动则什么都不写。
+    /// 服务端每日刷新时刻（当前 10:00 UTC+8）调整时状态自动翻转，不会漏签：
+    /// 刷新前领过的账号在刷新后会被探到 CLAIMABLE 并再领新一轮。
     /// 领取动作账号间随机间隔 3~10 分钟防风控；纯探测（GET）只间隔 3~10 秒。
     private func startCheckinChain() {
         guard checkinTask == nil else { return }
@@ -822,8 +825,7 @@ final class QoderAccountManager: ObservableObject {
             while !Task.isCancelled {
                 let today = Self.todayString()
                 let pending = KimiAccountStore.shared.freshAccounts().filter {
-                    $0.provider == .qoderCN && $0.qoderCredential?.lastCheckinDate != today
-                        && !attemptedThisPass.contains($0.id)
+                    $0.provider == .qoderCN && !attemptedThisPass.contains($0.id)
                 }
                 guard let account = pending.first, let credential = account.qoderCredential else { return }
                 attemptedThisPass.insert(account.id)
@@ -834,15 +836,18 @@ final class QoderAccountManager: ObservableObject {
                     didClaim = true
                     KimiAccountStore.shared.updateQoderCheckinDate(id: account.id, date: today)
                     checkinErrors.removeValue(forKey: account.id)
-                case .alreadyClaimed, .noCampaign:
-                    // 「不可领」可能是刷新前的昨日状态，写日期会把漏签固化为「今日已签」
+                case .alreadyClaimed:
+                    // 服务端确认本轮已领（含手动领取）：同步本地记录，供展示与核对
+                    KimiAccountStore.shared.updateQoderCheckinDate(id: account.id, date: today)
+                    checkinErrors.removeValue(forKey: account.id)
+                case .noCampaign:
+                    // 服务端未下发每日活动（账号资格等）：不写日期、不报错，下轮继续探
                     checkinErrors.removeValue(forKey: account.id)
                 case .failed(let message):
                     checkinErrors[account.id] = message
                 }
                 let remaining = KimiAccountStore.shared.freshAccounts().filter {
-                    $0.provider == .qoderCN && $0.qoderCredential?.lastCheckinDate != today
-                        && !attemptedThisPass.contains($0.id)
+                    $0.provider == .qoderCN && !attemptedThisPass.contains($0.id)
                 }
                 guard !remaining.isEmpty else { return }
                 let delay = didClaim ? Double.random(in: 3...10) * 60 : Double.random(in: 3...10)
@@ -851,7 +856,7 @@ final class QoderAccountManager: ObservableObject {
         }
     }
 
-    /// 北京时间自然日，仅作「成功领取过」的跳过标记，不代表服务端刷新边界。
+    /// 北京时间自然日，仅作本地展示记录，不代表服务端刷新边界、也不用于跳过探测。
     private static func todayString() -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 60 * 60)!
