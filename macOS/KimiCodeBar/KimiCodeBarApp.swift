@@ -2452,13 +2452,13 @@ private struct QoderCNCard: View {
 
     private var credits: QoderCredits? { manager.credits[account.id] }
     private var error: String? { manager.errors[account.id] }
-    /// 签到警告：API 失败或服务端未下发每日活动；未探测 / 进行中 / 已领不显示图标
-    private var checkinWarning: String? {
-        if let error = manager.checkinErrors[account.id] {
-            return languageManager.tr("签到失败：%@", arguments: [error])
-        }
-        return manager.checkinBlocked[account.id]
+    /// 签到失败（API 问题）：橙色三角警示；未探测 / 进行中 / 已领不显示
+    private var checkinError: String? {
+        manager.checkinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
     }
+
+    /// 服务端未下发每日活动（免费账号等资格限制）：灰色信息标，非故障
+    private var checkinBlocked: String? { manager.checkinBlocked[account.id] }
 
     /// 该账号是否是当前 Qoder CN 客户端登录的账号
     private var isActive: Bool {
@@ -2487,12 +2487,18 @@ private struct QoderCNCard: View {
                 .lineLimit(1)
                 .layoutPriority(1)
 
-            // 签到警示：探测后仍未成功（API 失败 / 服务端无每日活动）才显示；悬停卡片或图标看原因
-            if let checkinWarning {
+            // 签到状态标：API 失败橙色三角；服务端无每日活动（资格限制）灰色信息标；
+            // 未探测 / 进行中 / 已领不显示；悬停卡片或图标看原因
+            if let checkinError {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
-                    .help(checkinWarning)
+                    .help(checkinError)
+            } else if let checkinBlocked {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextTertiary)
+                    .help(checkinBlocked)
             }
 
             // 备注手机号：手机图标，点击复制并弹轻提示（与 WorkBuddy 卡一致）
@@ -2554,7 +2560,7 @@ private struct QoderCNCard: View {
         .padding(.vertical, 12)
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .modifier(OptionalHelp(text: checkinWarning))
+        .modifier(OptionalHelp(text: checkinError ?? checkinBlocked))
         // 复制轻提示：渲染在卡片级 overlay（位于 clipShape 之外，不会被圆角裁掉），1.2 秒自动消失
         .overlay(alignment: .trailing) {
             if showCopiedToast {

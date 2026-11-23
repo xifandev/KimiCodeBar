@@ -747,7 +747,7 @@ final class QoderAccountManager: ObservableObject {
     @Published private(set) var loadingIDs: Set<UUID> = []
     @Published private(set) var errors: [UUID: String] = [:]
     @Published private(set) var checkinErrors: [UUID: String] = [:]
-    /// 服务端未下发每日领取活动（账号资格/实名等）：探测确认后才记录，供卡片警告展示
+    /// 服务端未下发每日领取活动（免费账号等资格限制）：探测确认后才记录，供卡片灰色信息标展示
     @Published private(set) var checkinBlocked: [UUID: String] = [:]
 
     private var isRefreshing = false
@@ -848,7 +848,7 @@ final class QoderAccountManager: ObservableObject {
                 case .noCampaign:
                     // 服务端未下发每日活动（账号资格等）：不写日期，记警告供卡片展示，下轮继续探
                     checkinErrors.removeValue(forKey: account.id)
-                    checkinBlocked[account.id] = LanguageManager.tr("服务端未下发每日领取活动，可能需实名认证或账户状态不符")
+                    checkinBlocked[account.id] = LanguageManager.tr("暂未探测到每日签到送积分的资格（免费账号无此权益）")
                 case .failed(let message):
                     checkinBlocked.removeValue(forKey: account.id)
                     checkinErrors[account.id] = message

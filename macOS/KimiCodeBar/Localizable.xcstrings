@@ -3264,13 +3264,13 @@
         }
       }
     },
-    "服务端未下发每日领取活动，可能需实名认证或账户状态不符" : {
+    "暂未探测到每日签到送积分的资格（免费账号无此权益）" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No daily claim campaign offered for this account (real-name verification or account status may be required)"
+            "value" : "No daily check-in credit benefit detected for this account (free plans are not eligible)"
           }
         }
       }
