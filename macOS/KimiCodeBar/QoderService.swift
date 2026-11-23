@@ -724,10 +724,13 @@ final class QoderAccountManager: ObservableObject {
         }
     }
 
+    /// 签到日分界为北京时间 10:00（服务端每日 10:00 刷新福利，领取后 30 天有效）。
+    /// 若按 0 点分界，凌晨会把「昨日已领」误判为今日已签，导致 10 点刷新后漏签。
     private static func todayString() -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 60 * 60)!
-        let components = calendar.dateComponents([.year, .month, .day], from: Date())
+        let shifted = Date().addingTimeInterval(-10 * 60 * 60)
+        let components = calendar.dateComponents([.year, .month, .day], from: shifted)
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 }
