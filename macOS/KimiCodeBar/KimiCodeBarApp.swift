@@ -2305,6 +2305,11 @@ private struct WorkBuddyCard: View {
         model.workBuddyActiveUID == account.workBuddyCredential?.uid
     }
 
+    /// 签到警告：API 失败才显示；未探测 / 进行中 / 已签不显示图标
+    private var checkinWarning: String? {
+        model.accountCheckinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             // 左：WorkBuddy 小 logo
@@ -2321,12 +2326,12 @@ private struct WorkBuddyCard: View {
                 .lineLimit(1)
                 .layoutPriority(1)
 
-            // 签到异常警示：仅签到失败时显示（正常签到 / 已签到不展示任何签到状态与图标）
-            if let checkinError = model.accountCheckinErrors[account.id] {
+            // 签到警示：探测后仍未成功（API 失败）才显示；未探测 / 进行中 / 已签不显示；悬停卡片或图标看原因
+            if let checkinWarning {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
-                    .help(LanguageManager.tr("签到失败：%@", arguments: [checkinError]))
+                    .help(checkinWarning)
             }
 
             // 备注手机号：手机图标，点击复制并弹轻提示
@@ -2395,6 +2400,7 @@ private struct WorkBuddyCard: View {
         .padding(.vertical, 12)
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .modifier(OptionalHelp(text: checkinWarning))
         // 复制轻提示：渲染在卡片级 overlay（位于 clipShape 之外，不会被圆角裁掉），
         // 盖在积分区上方，1.2 秒自动消失
         .overlay(alignment: .trailing) {
@@ -2423,6 +2429,14 @@ private struct WorkBuddyCard: View {
     }
 }
 
+/// 仅有文案时才挂悬停提示（.help 传空串会弹出空气泡）
+private struct OptionalHelp: ViewModifier {
+    let text: String?
+    func body(content: Content) -> some View {
+        if let text { content.help(text) } else { content }
+    }
+}
+
 // MARK: - Qoder CN 积分卡片
 
 private struct QoderCNCard: View {
@@ -2438,7 +2452,13 @@ private struct QoderCNCard: View {
 
     private var credits: QoderCredits? { manager.credits[account.id] }
     private var error: String? { manager.errors[account.id] }
-    private var checkinError: String? { manager.checkinErrors[account.id] }
+    /// 签到警告：API 失败或服务端未下发每日活动；未探测 / 进行中 / 已领不显示图标
+    private var checkinWarning: String? {
+        if let error = manager.checkinErrors[account.id] {
+            return languageManager.tr("签到失败：%@", arguments: [error])
+        }
+        return manager.checkinBlocked[account.id]
+    }
 
     /// 该账号是否是当前 Qoder CN 客户端登录的账号
     private var isActive: Bool {
@@ -2467,11 +2487,12 @@ private struct QoderCNCard: View {
                 .lineLimit(1)
                 .layoutPriority(1)
 
-            if let checkinError {
+            // 签到警示：探测后仍未成功（API 失败 / 服务端无每日活动）才显示；悬停卡片或图标看原因
+            if let checkinWarning {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
-                    .help(languageManager.tr("签到失败：%@", arguments: [checkinError]))
+                    .help(checkinWarning)
             }
 
             // 备注手机号：手机图标，点击复制并弹轻提示（与 WorkBuddy 卡一致）
@@ -2533,6 +2554,7 @@ private struct QoderCNCard: View {
         .padding(.vertical, 12)
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .modifier(OptionalHelp(text: checkinWarning))
         // 复制轻提示：渲染在卡片级 overlay（位于 clipShape 之外，不会被圆角裁掉），1.2 秒自动消失
         .overlay(alignment: .trailing) {
             if showCopiedToast {

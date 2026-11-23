@@ -747,6 +747,8 @@ final class QoderAccountManager: ObservableObject {
     @Published private(set) var loadingIDs: Set<UUID> = []
     @Published private(set) var errors: [UUID: String] = [:]
     @Published private(set) var checkinErrors: [UUID: String] = [:]
+    /// 服务端未下发每日领取活动（账号资格/实名等）：探测确认后才记录，供卡片警告展示
+    @Published private(set) var checkinBlocked: [UUID: String] = [:]
 
     private var isRefreshing = false
     private var checkinTask: Task<Void, Never>?
@@ -760,6 +762,7 @@ final class QoderAccountManager: ObservableObject {
         credits = credits.filter { ids.contains($0.key) }
         errors = errors.filter { ids.contains($0.key) }
         checkinErrors = checkinErrors.filter { ids.contains($0.key) }
+        checkinBlocked = checkinBlocked.filter { ids.contains($0.key) }
         guard !qoderAccounts.isEmpty else { return }
         // 快照同步要解密本地登录态（可能触发钥匙串授权），
         // 与「当前账号」探测一样只在已托管 Qoder 账号时才做。
@@ -836,14 +839,18 @@ final class QoderAccountManager: ObservableObject {
                     didClaim = true
                     KimiAccountStore.shared.updateQoderCheckinDate(id: account.id, date: today)
                     checkinErrors.removeValue(forKey: account.id)
+                    checkinBlocked.removeValue(forKey: account.id)
                 case .alreadyClaimed:
                     // 服务端确认本轮已领（含手动领取）：同步本地记录，供展示与核对
                     KimiAccountStore.shared.updateQoderCheckinDate(id: account.id, date: today)
                     checkinErrors.removeValue(forKey: account.id)
+                    checkinBlocked.removeValue(forKey: account.id)
                 case .noCampaign:
-                    // 服务端未下发每日活动（账号资格等）：不写日期、不报错，下轮继续探
+                    // 服务端未下发每日活动（账号资格等）：不写日期，记警告供卡片展示，下轮继续探
                     checkinErrors.removeValue(forKey: account.id)
+                    checkinBlocked[account.id] = LanguageManager.tr("服务端未下发每日领取活动，可能需实名认证或账户状态不符")
                 case .failed(let message):
+                    checkinBlocked.removeValue(forKey: account.id)
                     checkinErrors[account.id] = message
                 }
                 let remaining = KimiAccountStore.shared.freshAccounts().filter {

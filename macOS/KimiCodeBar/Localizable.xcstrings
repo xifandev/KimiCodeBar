@@ -3264,6 +3264,17 @@
         }
       }
     },
+    "服务端未下发每日领取活动，可能需实名认证或账户状态不符" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No daily claim campaign offered for this account (real-name verification or account status may be required)"
+          }
+        }
+      }
+    },
     "签到失败：%@" : {
       "extractionState" : "stale",
       "localizations" : {
