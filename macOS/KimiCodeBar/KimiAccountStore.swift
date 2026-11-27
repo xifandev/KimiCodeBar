@@ -15,6 +15,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
     case workbuddy
     case antigravity
     case qoderCN = "qoder-cn"
+    case codex
 
     var id: String { rawValue }
 
@@ -26,6 +27,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .workbuddy: return "WorkBuddy"
         case .antigravity: return "Antigravity"
         case .qoderCN: return "Qoder CN"
+        case .codex: return "ChatGPT"
         }
     }
 
@@ -36,6 +38,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .workbuddy: return "w.circle"
         case .antigravity: return "a.circle"
         case .qoderCN: return "q.circle"
+        case .codex: return "c.circle"
         }
     }
 
@@ -51,6 +54,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .workbuddy: return "workbuddy-logo"
         case .antigravity: return "antigravity-logo"
         case .qoderCN: return "q.circle"
+        case .codex: return "chatgpt-logo"
         }
     }
 
@@ -62,6 +66,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .workbuddy: return [.localRead]
         case .antigravity: return [.oauth]
         case .qoderCN: return [.localRead]
+        case .codex: return [.localRead]
         }
     }
 }
@@ -82,6 +87,7 @@ enum AccountFetchResult: Sendable {
     case workbuddy(WorkBuddyCredits)
     case antigravity(AntigravityQuota)
     case qoderCN(QoderCredits)
+    case codex(CodexQuota)
 }
 
 // MARK: - 账号凭证
@@ -93,6 +99,7 @@ enum AccountCredential: Codable, Equatable {
     case workbuddy(WorkBuddyCredential)
     case antigravity(AntigravityCredential)
     case qoderCN(QoderCredential)
+    case codex(CodexCredential)
 }
 
 /// WorkBuddy 账号凭证：token 对 + 快照 + 签到日期。
@@ -166,6 +173,12 @@ struct KimiAccount: Codable, Equatable, Identifiable {
 
     var qoderCredential: QoderCredential? {
         if case .qoderCN(let cred) = credential { return cred }
+        return nil
+    }
+
+    /// Codex (ChatGPT) 凭证便捷访问
+    var codexCredential: CodexCredential? {
+        if case .codex(let cred) = credential { return cred }
         return nil
     }
 
@@ -333,6 +346,14 @@ final class KimiAccountStore {
         mutate { format in
             guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
             format.accounts[index].credential = .qoderCN(credential)
+        }
+    }
+
+    /// 更新 Codex 账号的凭证快照（CLI 轮换 token 后回写）
+    func updateCodexCredential(id: UUID, credential: CodexCredential) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
+            format.accounts[index].credential = .codex(credential)
         }
     }
 

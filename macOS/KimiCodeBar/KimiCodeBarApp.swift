@@ -209,6 +209,22 @@ struct KimiLabel: View {
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .monospacedDigit()
             }
+        } else if model.primaryAccount?.provider == .codex {
+            // Codex 主账号：复用 Kimi 的 7D/5H/月 行式渲染；K/Kimi 品牌前缀样式不适用，归一到 compact
+            if let primary = model.primaryAccount,
+               let cQuota = model.accountCodexQuotas[primary.id] {
+                let scheme: MenuBarDisplayScheme = model.menuBarDisplayScheme == .singleLine ? .singleLine : .compact
+                Image(nsImage: MenuBarTextRenderer.image(
+                    scheme: scheme,
+                    weekly: cQuota.weekly?.usedPercent,
+                    fiveHour: cQuota.session?.usedPercent ?? 0,
+                    monthly: cQuota.monthly?.usedPercent
+                ))
+            } else {
+                Text(model.text)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+            }
         } else if model.primaryAccount?.provider == .deepseek {
             // DeepSeek 主账号：鲸鱼图标 + 余额数字
             if let primary = model.primaryAccount,
@@ -1162,6 +1178,17 @@ struct KimiMenu: View {
                     NSWorkspace.shared.open(QoderService.consoleURL)
                 }
             )
+        case .codex:
+            ActionButton(
+                title: languageManager.tr("控制台"),
+                imageIcon: AccountProvider.codex.logoImageName,
+                action: {
+                    dismissMenuBarPanel()
+                    if let url = URL(string: "https://chatgpt.com/codex") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            )
         default:
             // Kimi 主账号 / 未配置账号：保持现状，打开 Kimi 控制台
             ActionButton(
@@ -1837,6 +1864,8 @@ struct AccountQuotaListView: View {
                     QoderCNCard(account: account)
                 } else if account.provider == .antigravity {
                     AntigravityQuotaCard(account: account)
+                } else if account.provider == .codex {
+                    CodexQuotaCard(account: account)
                 } else {
                     SingleAccountQuotaCards(account: account)
                 }
@@ -1924,6 +1953,8 @@ private struct ProviderAccountCard: View {
             QoderCNCard(account: account)
         } else if account.provider == .antigravity {
             AntigravityQuotaCard(account: account, isPrimary: isPrimary)
+        } else if account.provider == .codex {
+            CodexQuotaCard(account: account, isPrimary: isPrimary)
         } else {
             AccountQuotaCard(account: account, isPrimary: isPrimary)
         }
@@ -2785,6 +2816,125 @@ private struct AntigravityQuotaBar: View {
                     .fixedSize()
             }
         }
+    }
+}
+
+// MARK: - Codex (ChatGPT) 用量卡片
+
+/// Codex 账号用量卡片：视觉与信息层级完全对齐 AntigravityQuotaCard
+/// （Logo + 账号名 + 套餐标签 + 状态 / 灰色名称 + 主色百分比 + 3pt 进度条 + 重置时间）。
+private struct CodexQuotaCard: View {
+    let account: KimiAccount
+    var isPrimary: Bool = false
+
+    @StateObject private var model = KimiCodeBarModel.shared
+    @StateObject private var languageManager = LanguageManager.shared
+
+    private var quota: CodexQuota? {
+        model.accountCodexQuotas[account.id]
+    }
+
+    private var state: KimiAccountState {
+        model.accountStates[account.id] ?? .idle
+    }
+
+    private var isLoading: Bool {
+        if case .loading = state { return true }
+        return false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 标头：Logo + 账号名 + 套餐名 + 状态
+            HStack(spacing: 6) {
+                Image(account.provider.logoImageName)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 16, height: 16)
+
+                Text(model.displayName(for: account))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.kimiTextSecondary)
+                    .lineLimit(1)
+
+                if let plan = quota?.planDisplayName, !plan.isEmpty {
+                    tagPill(plan, color: .purple)
+                }
+
+                if case .unauthorized = state {
+                    tagPill(languageManager.tr("登录失效"), color: .red)
+                }
+
+                Spacer(minLength: 8)
+
+                if isLoading && quota == nil {
+                    LoadingRing()
+                        .frame(width: 12, height: 12)
+                }
+            }
+
+            Rectangle()
+                .fill(Color.kimiTextPrimary.opacity(0.06))
+                .frame(height: 1)
+
+            if case .unauthorized = state {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.red)
+
+                    LText("登录失效，请到设置-账号管理处理")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.kimiTextSecondary)
+                }
+            } else if let quota, quota.hasAnyWindow {
+                VStack(spacing: 10) {
+                    if let session = quota.session {
+                        AntigravityQuotaBar(
+                            title: languageManager.tr("5小时限额"),
+                            usedPercent: Double(session.usedPercent),
+                            resetFormatted: session.resetTimeFormatted,
+                            color: .kimiBlue
+                        )
+                    }
+                    if let weekly = quota.weekly {
+                        AntigravityQuotaBar(
+                            title: languageManager.tr("每周限额"),
+                            usedPercent: Double(weekly.usedPercent),
+                            resetFormatted: weekly.resetTimeFormatted,
+                            color: .kimiBlue
+                        )
+                    }
+                    if let monthly = quota.monthly {
+                        AntigravityQuotaBar(
+                            title: languageManager.tr("每月限额"),
+                            usedPercent: Double(monthly.usedPercent),
+                            resetFormatted: monthly.resetTimeFormatted,
+                            color: .kimiBlue
+                        )
+                    }
+                }
+            } else if case .failed(let message) = state {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextTertiary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.kimiCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func tagPill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -6324,6 +6474,9 @@ final class KimiCodeBarModel: ObservableObject {
     /// 每个账号最近一次拉取成功的 Antigravity 配额（失败时保留旧值）。仅 Antigravity 账号有值。
     @Published var accountAntigravityQuotas: [UUID: AntigravityQuota] = [:]
     let antigravityService = AntigravityQuotaService.shared
+    /// 每个账号最近一次拉取成功的 Codex (ChatGPT) 配额（失败时保留旧值）。仅 Codex 账号有值。
+    @Published var accountCodexQuotas: [UUID: CodexQuota] = [:]
+    let codexService = CodexQuotaService.shared
     /// 每个账号的加载状态（错误隔离：单账号失败不影响其他账号）
     @Published var accountStates: [UUID: KimiAccountState] = [:]
     /// CLI 活跃账号（与 CLI 凭证文件 token 匹配的账号），用于账号列表「CLI 使用中」标签；
@@ -6585,6 +6738,7 @@ final class KimiCodeBarModel: ObservableObject {
             accountQuotas = [:]
             accountBalances = [:]
             accountAntigravityQuotas = [:]
+            accountCodexQuotas = [:]
             accountStates = [:]
             accountWorkBuddyCredits = [:]
             accountCheckinDates = [:]
@@ -6598,6 +6752,7 @@ final class KimiCodeBarModel: ObservableObject {
         accountQuotas = accountQuotas.filter { validIDs.contains($0.key) }
         accountBalances = accountBalances.filter { validIDs.contains($0.key) }
         accountAntigravityQuotas = accountAntigravityQuotas.filter { validIDs.contains($0.key) }
+        accountCodexQuotas = accountCodexQuotas.filter { validIDs.contains($0.key) }
         accountStates = accountStates.filter { validIDs.contains($0.key) }
         accountWorkBuddyCredits = accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
         accountCheckinDates = accountCheckinDates.filter { validIDs.contains($0.key) }
@@ -6623,7 +6778,7 @@ final class KimiCodeBarModel: ObservableObject {
                                 token = await self.resolveAccessToken(for: account.id)
                             case .apiKey(let key):
                                 token = key
-                            case .workbuddy, .antigravity, .qoderCN:
+                            case .workbuddy, .antigravity, .qoderCN, .codex:
                                 token = nil
                             }
                             guard let accessToken = token else {
@@ -6663,6 +6818,31 @@ final class KimiCodeBarModel: ObservableObject {
                                 return (account.id, .antigravity(quota), nil)
                             case .failure(let error):
                                 if case .httpError(let statusCode, _) = error, statusCode == 401 {
+                                    return (account.id, nil, nil)
+                                }
+                                return (account.id, nil, error)
+                            }
+                        case .codex:
+                            // Codex：每次刷新重读 auth.json——Codex CLI 会自己轮换 token，
+                            // 读文件总能拿到最新登录态，也绝不自己消费 refresh_token。
+                            // 文件缺失或 accountId 变了（CLI 里换成别的 ChatGPT 账号）→ 登录失效。
+                            guard let stored = account.codexCredential,
+                                  let fresh = try? CodexAuthStore.load(),
+                                  fresh.accountId == stored.accountId else {
+                                return (account.id, nil, nil)
+                            }
+                            // CLI 刷新过 token 时顺手回写快照，保持凭证不过期
+                            if fresh != stored {
+                                KimiAccountStore.shared.updateCodexCredential(id: account.id, credential: fresh)
+                            }
+                            switch await self.codexService.fetchUsage(
+                                accessToken: fresh.accessToken,
+                                accountId: fresh.accountId
+                            ) {
+                            case .success(let quota):
+                                return (account.id, .codex(quota), nil)
+                            case .failure(let error):
+                                if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
                                     return (account.id, nil, nil)
                                 }
                                 return (account.id, nil, error)
@@ -6707,6 +6887,8 @@ final class KimiCodeBarModel: ObservableObject {
                             }
                         case .qoderCN:
                             break // Qoder CN 由 QoderAccountManager 独立刷新
+                        case .codex(let quota):
+                            self.accountCodexQuotas[id] = quota
                         }
                         self.accountStates[id] = .loaded
                     } else if let error {
@@ -6723,6 +6905,7 @@ final class KimiCodeBarModel: ObservableObject {
                 self.accountQuotas = self.accountQuotas.filter { validIDs.contains($0.key) }
                 self.accountBalances = self.accountBalances.filter { validIDs.contains($0.key) }
                 self.accountAntigravityQuotas = self.accountAntigravityQuotas.filter { validIDs.contains($0.key) }
+                self.accountCodexQuotas = self.accountCodexQuotas.filter { validIDs.contains($0.key) }
                 self.accountStates = self.accountStates.filter { validIDs.contains($0.key) }
                 self.accountWorkBuddyCredits = self.accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
                 self.accountCheckinDates = self.accountCheckinDates.filter { validIDs.contains($0.key) }
@@ -6792,6 +6975,23 @@ final class KimiCodeBarModel: ObservableObject {
             quota = nil
             if let credits = QoderAccountManager.shared.credits[primaryID] {
                 text = credits.remainingText
+            } else {
+                text = "--"
+            }
+        case .codex:
+            // Codex 主账号：与 Kimi 同语义展示已用百分比（周 · 5h · 月按字段有无组合）
+            quota = nil
+            if let cQuota = accountCodexQuotas[primaryID] {
+                let session = cQuota.session?.usedPercent ?? 0
+                if let weekly = cQuota.weekly?.usedPercent, let monthly = cQuota.monthly?.usedPercent {
+                    text = LanguageManager.tr("周 %1$d%% · 5h %2$d%% · 30d %3$d%%", arguments: [weekly, session, monthly])
+                } else if let weekly = cQuota.weekly?.usedPercent {
+                    text = LanguageManager.tr("周 %1$d%% · 5h %2$d%%", arguments: [weekly, session])
+                } else if let monthly = cQuota.monthly?.usedPercent {
+                    text = LanguageManager.tr("30d %1$d%% · 5h %2$d%%", arguments: [monthly, session])
+                } else {
+                    text = LanguageManager.tr("5h %d%%", arguments: [session])
+                }
             } else {
                 text = "--"
             }
@@ -6922,6 +7122,7 @@ final class KimiCodeBarModel: ObservableObject {
         accountQuotas.removeValue(forKey: id)
         accountBalances.removeValue(forKey: id)
         accountAntigravityQuotas.removeValue(forKey: id)
+        accountCodexQuotas.removeValue(forKey: id)
         accountStates.removeValue(forKey: id)
         accountWorkBuddyCredits.removeValue(forKey: id)
         accountCheckinDates.removeValue(forKey: id)
@@ -6955,6 +7156,27 @@ final class KimiCodeBarModel: ObservableObject {
     /// 用于「登录失效」的账号恢复；不会删除该账号的别名等其它信息。
     func reauthorizeAccount(_ id: UUID) {
         guard let account = accounts.first(where: { $0.id == id }) else { return }
+        if account.provider == .codex {
+            // Codex 重新授权 = 重读本机 auth.json（用户需先重新运行 codex login）
+            Task {
+                do {
+                    let credential = try CodexAuthStore.load()
+                    let store = KimiAccountStore.shared
+                    store.updateCodexCredential(id: id, credential: credential)
+                    store.updateAccountIdentifier(id: id, identifier: credential.accountId)
+                    await MainActor.run {
+                        self.accounts = store.snapshot.accounts
+                        self.accountStates[id] = .idle
+                        self.refresh(showsLoading: false)
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.accountStates[id] = .failed(error.localizedDescription)
+                    }
+                }
+            }
+            return
+        }
         if account.provider == .antigravity {
             Task {
                 do {
@@ -7070,6 +7292,8 @@ final class KimiCodeBarModel: ObservableObject {
             return LanguageManager.tr("Antigravity 账号请使用 Google 授权登录")
         case .qoderCN:
             return LanguageManager.tr("Qoder CN 账号请使用读取本机方式添加")
+        case .codex:
+            return LanguageManager.tr("ChatGPT 账号请使用读取本机方式添加")
         }
     }
 
@@ -7119,6 +7343,8 @@ final class KimiCodeBarModel: ObservableObject {
             return LanguageManager.tr("Antigravity 账号请使用重新授权")
         case .qoderCN:
             return LanguageManager.tr("Qoder CN 凭据由客户端管理，请重新读取本机登录态")
+        case .codex:
+            return LanguageManager.tr("ChatGPT 凭据由 Codex CLI 管理，请重新读取本机登录态")
         }
     }
 
@@ -7155,6 +7381,9 @@ final class KimiCodeBarModel: ObservableObject {
         }
         if account.provider == .antigravity, let cred = account.antigravityCredential {
             return cred.email
+        }
+        if account.provider == .codex, let cred = account.codexCredential {
+            return cred.email ?? "ChatGPT"
         }
         let index = accounts.firstIndex(where: { $0.id == account.id }) ?? 0
         return LanguageManager.tr("账号 %1$d", arguments: [index + 1])
@@ -7376,6 +7605,50 @@ final class KimiCodeBarModel: ObservableObject {
         refresh(showsLoading: false)
         // refresh() 内部已统一触发 WorkBuddy 签到 + 积分刷新
         return nil
+    }
+
+    /// 从本机 Codex CLI 的 auth.json 添加当前 ChatGPT 登录账号。
+    /// 成功返回 nil，失败返回错误描述。读取后会先调一次用量接口验证 token 可用。
+    func addCodexAccount() async -> String? {
+        let credential: CodexCredential
+        do {
+            credential = try CodexAuthStore.load()
+        } catch {
+            return error.localizedDescription
+        }
+
+        switch await codexService.fetchUsage(accessToken: credential.accessToken, accountId: credential.accountId) {
+        case .failure(let error):
+            if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
+                return LanguageManager.tr("登录态已过期，请在终端重新运行 codex login")
+            }
+            return errorDescription(error)
+        case .success:
+            let store = KimiAccountStore.shared
+            if let existing = store.snapshot.accounts.first(where: {
+                $0.provider == .codex && $0.accountIdentifier == credential.accountId
+            }) {
+                // 已添加过：更新凭证快照（token 可能已被 CLI 轮换）
+                store.updateCodexCredential(id: existing.id, credential: credential)
+                if let email = credential.email, !email.isEmpty {
+                    store.setAlias(id: existing.id, alias: email)
+                }
+            } else {
+                store.addAccount(KimiAccount(
+                    id: UUID(),
+                    alias: credential.email,
+                    provider: .codex,
+                    credential: .codex(credential),
+                    accountIdentifier: credential.accountId
+                ))
+            }
+            store.ensurePrimaryAccount()
+            let snapshot = store.snapshot
+            accounts = snapshot.accounts
+            primaryAccountID = snapshot.primaryAccountID
+            refresh(showsLoading: false)
+            return nil
+        }
     }
 
     /// 从 Qoder CN 客户端导入当前登录账号（只持久化其加密 auth 快照）。

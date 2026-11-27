@@ -4077,6 +4077,105 @@
           }
         }
       }
+    },
+    "未检测到 Codex 登录信息，请先在终端运行 codex login" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Codex session found. Run codex login in Terminal first."
+          }
+        }
+      }
+    },
+    "登录态已过期，请在终端重新运行 codex login" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session expired. Run codex login in Terminal again."
+          }
+        }
+      }
+    },
+    "ChatGPT 账号请使用读取本机方式添加" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add ChatGPT accounts by reading the local session"
+          }
+        }
+      }
+    },
+    "ChatGPT 凭据由 Codex CLI 管理，请重新读取本机登录态" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChatGPT credentials are managed by the Codex CLI. Read the local session again."
+          }
+        }
+      }
+    },
+    "5小时限额" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5-Hour Limit"
+          }
+        }
+      }
+    },
+    "每周限额" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weekly Limit"
+          }
+        }
+      }
+    },
+    "每月限额" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monthly Limit"
+          }
+        }
+      }
+    },
+    "从本机 Codex 读取" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read from Local Codex"
+          }
+        }
+      }
+    },
+    "需先在终端运行 codex login 登录 ChatGPT 账号，再点下方按钮读取本地登录信息。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run codex login in Terminal to sign in to your ChatGPT account first, then read the local session below."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

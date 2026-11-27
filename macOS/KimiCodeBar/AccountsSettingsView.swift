@@ -483,6 +483,8 @@ private struct AddAccountSheet: View {
                     workBuddyAddEntry
                 } else if selectedProvider == .qoderCN {
                     qoderAddEntry
+                } else if selectedProvider == .codex {
+                    codexAddEntry
                 } else if selectedProvider == .deepseek {
                     apiKeyInputArea
                 } else if selectedProvider == .antigravity {
@@ -626,6 +628,8 @@ private struct AddAccountSheet: View {
             return Color(red: 0.20, green: 0.60, blue: 0.86).opacity(0.10)
         case .qoderCN:
             return Color(red: 0.30, green: 0.52, blue: 0.91).opacity(0.10)
+        case .codex:
+            return .kimiTextPrimary.opacity(0.08)
         }
     }
 
@@ -637,6 +641,7 @@ private struct AddAccountSheet: View {
         case .antigravity: return languageManager.tr("登录 Google 账号")
         case .kimi: return languageManager.tr("选择登录方式")
         case .qoderCN: return languageManager.tr("选择添加方式")
+        case .codex: return languageManager.tr("选择添加方式")
         }
     }
 
@@ -787,6 +792,72 @@ private struct AddAccountSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.10))
         .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    // MARK: ChatGPT 添加入口
+
+    /// ChatGPT 平台添加入口：读取本机 Codex CLI 的登录态（~/.codex/auth.json）。
+    /// 与 Qoder 不同：auth.json 是明文 JSON，不触发钥匙串授权弹窗。
+    @State private var isReadingCodex = false
+    @State private var isHoveredCodexRead = false
+    @State private var isHoveredCodexCancel = false
+
+    private var codexAddEntry: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LText("从本机 Codex 读取")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.kimiTextSecondary)
+
+            LText("需先在终端运行 codex login 登录 ChatGPT 账号，再点下方按钮读取本地登录信息。")
+                .font(.system(size: 11))
+                .foregroundStyle(.kimiTextTertiary)
+
+            HStack(spacing: 10) {
+                Button(action: submitCodexAdd) {
+                    Text(isReadingCodex ? languageManager.tr("读取中…") : languageManager.tr("读取本机"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHoveredCodexRead ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredCodexRead ? 0.14 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveredCodexRead = $0 }
+                .cursor(isReadingCodex ? .arrow : .pointingHand)
+                .disabled(isReadingCodex)
+
+                if isReadingCodex { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(action: onDismiss) {
+                    Text(languageManager.tr("取消"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHoveredCodexCancel ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredCodexCancel ? 0.14 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveredCodexCancel = $0 }
+                .cursor(isReadingCodex ? .arrow : .pointingHand)
+                .disabled(isReadingCodex)
+            }
+
+            if let apiKeyError {
+                ErrorMessageView(message: apiKeyError)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func submitCodexAdd() {
+        isReadingCodex = true
+        Task {
+            let error = await KimiCodeBarModel.shared.addCodexAccount()
+            isReadingCodex = false
+            if let error { apiKeyError = error } else { onDismiss() }
+        }
     }
 
     // MARK: Antigravity 添加入口
@@ -944,12 +1015,14 @@ private struct AccountRow: View {
     @StateObject private var languageManager = LanguageManager.shared
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
+    /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
     /// WorkBuddy 也按 OAuth 展示会员等级标签，但不提供重新授权按钮（仅支持本地读取）。
     /// API Key 账号走「修改 Key」入口，不在此列。
     private var isOAuth: Bool {
         if case .oauth = credential { return true }
         if case .antigravity = credential { return true }
         if case .workbuddy = credential { return true }
+        if case .codex = credential { return true }
         return false
     }
 
@@ -999,6 +1072,8 @@ private struct AccountRow: View {
             return Color(red: 0.20, green: 0.60, blue: 0.86).opacity(0.10)
         case .qoderCN:
             return Color(red: 0.30, green: 0.52, blue: 0.91).opacity(0.10)
+        case .codex:
+            return .kimiTextPrimary.opacity(0.08)
         }
     }
 
