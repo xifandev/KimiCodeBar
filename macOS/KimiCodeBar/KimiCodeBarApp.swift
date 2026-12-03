@@ -2343,6 +2343,31 @@ private struct WorkBuddyCard: View {
         model.accountCheckinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
     }
 
+    /// 账号切换失败原因
+    private var switchError: String? {
+        model.accountWorkBuddySwitchErrors[account.id].map { languageManager.tr("切换失败：%@", arguments: [$0]) }
+    }
+
+    /// 是否显示警示图标：签到或切换失败才显示
+    private var showsWarningIcon: Bool {
+        checkinWarning != nil || switchError != nil
+    }
+
+    /// 悬停卡片时展示的完整信息：错误优先，其次签到天数与临期积分
+    private var hoverMessage: String? {
+        var messages: [String] = []
+        if let switchError { messages.append(switchError) }
+        if let checkinWarning { messages.append(checkinWarning) }
+        if let streakDays = model.accountWorkBuddyCheckinStreaks[account.id], streakDays > 0 {
+            messages.append(languageManager.tr("连续签到 %d 天", arguments: [streakDays]))
+        }
+        if let credits, let expiryText = credits.expiringText {
+            let amount = "\(Int(floor(credits.expiringCredits)))"
+            messages.append(languageManager.tr("%1$@ 积分将于 %2$@ 到期", arguments: [amount, expiryText]))
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             // 左：WorkBuddy 小 logo
@@ -2359,8 +2384,8 @@ private struct WorkBuddyCard: View {
                 .lineLimit(1)
                 .layoutPriority(1)
 
-            // 签到警示：探测后仍未成功（API 失败）才显示；未探测 / 进行中 / 已签不显示；悬停卡片或图标看原因
-            if let checkinWarning {
+            // 签到 / 切换警示：失败才显示；悬停卡片看原因
+            if showsWarningIcon {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
@@ -2393,6 +2418,13 @@ private struct WorkBuddyCard: View {
                         .monospacedDigit()
                         .foregroundStyle(.kimiTextPrimary)
                         .lineLimit(1)
+
+                // 临期积分：仅 7 天内到期时显示时钟标记，悬停看具体数量与时间
+                if credits.isExpiringSoon {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                }
                 }
 
                 // 启动按钮：设为主账号 → 写该账号到 auth 文件 → 重启 WorkBuddy（切换 + 启动）
@@ -2435,10 +2467,10 @@ private struct WorkBuddyCard: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
         }
-        // 签到问题气泡：卡片上方浮出，zIndex 保证盖住相邻卡片；不拦截点击
+        // 悬停气泡：错误 / 连续签到 / 临期积分；卡片上方浮出，不拦截点击
         .overlay(alignment: .topTrailing) {
-            if isHoveredCard, let checkinWarning {
-                CheckinInfoBubble(message: checkinWarning)
+            if isHoveredCard, let hoverMessage {
+                CheckinInfoBubble(message: hoverMessage)
                     .offset(x: -8, y: -30)
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -6445,6 +6477,10 @@ final class KimiCodeBarModel: ObservableObject {
     @Published var accountCheckinDates: [UUID: String] = [:]
     /// 每个账号的签到失败原因（UUID → 错误描述）；签到正常 / 已签到时无记录，面板只在失败时展示
     @Published var accountCheckinErrors: [UUID: String] = [:]
+    /// WorkBuddy 连续签到天数（UUID → streak_days），仅展示服务端返回值
+    @Published var accountWorkBuddyCheckinStreaks: [UUID: Int] = [:]
+    /// WorkBuddy 账号切换失败原因（UUID → 错误描述）
+    @Published var accountWorkBuddySwitchErrors: [UUID: String] = [:]
     /// WorkBuddy 客户端是否在运行
     @Published var isWorkBuddyRunning = false
     /// 当前在 WorkBuddy 中登录的账号 uid（读 auth 文件得到）
@@ -6743,6 +6779,8 @@ final class KimiCodeBarModel: ObservableObject {
             accountWorkBuddyCredits = [:]
             accountCheckinDates = [:]
             accountCheckinErrors = [:]
+            accountWorkBuddyCheckinStreaks = [:]
+            accountWorkBuddySwitchErrors = [:]
             syncPrimaryCompat()
             return
         }
@@ -6757,6 +6795,8 @@ final class KimiCodeBarModel: ObservableObject {
         accountWorkBuddyCredits = accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
         accountCheckinDates = accountCheckinDates.filter { validIDs.contains($0.key) }
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
+        accountWorkBuddyCheckinStreaks = accountWorkBuddyCheckinStreaks.filter { validIDs.contains($0.key) }
+        accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
 
         for account in snapshot.accounts where account.provider != .workbuddy && account.provider != .qoderCN {
             // WorkBuddy / Qoder CN 的 loading / 结果态由各自独立轨道维护
@@ -7127,6 +7167,8 @@ final class KimiCodeBarModel: ObservableObject {
         accountWorkBuddyCredits.removeValue(forKey: id)
         accountCheckinDates.removeValue(forKey: id)
         accountCheckinErrors.removeValue(forKey: id)
+        accountWorkBuddyCheckinStreaks.removeValue(forKey: id)
+        accountWorkBuddySwitchErrors.removeValue(forKey: id)
         syncPrimaryCompat()
     }
 
@@ -7510,18 +7552,25 @@ final class KimiCodeBarModel: ObservableObject {
                 attemptedThisPass.insert(account.id)
 
                 let result = await WorkBuddyService.shared.checkin(account: account)
-                if result.success && !result.already {
+                switch result {
+                case .claimed(let streakDays):
                     KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
                     self.accountCheckinDates[account.id] = today
+                    self.accountWorkBuddyCheckinStreaks[account.id] = streakDays
                     self.accountCheckinErrors.removeValue(forKey: account.id)
-                } else if result.success {
+                case .alreadyCheckedIn(let streakDays):
                     // 服务端确认本轮已签（含手动签到）：同步本地记录，供展示与核对
                     KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
                     self.accountCheckinDates[account.id] = today
+                    self.accountWorkBuddyCheckinStreaks[account.id] = streakDays
                     self.accountCheckinErrors.removeValue(forKey: account.id)
-                } else {
+                case .inactive:
+                    // 活动未开放：不算失败，也不写入签到日期
+                    self.accountWorkBuddyCheckinStreaks.removeValue(forKey: account.id)
+                    self.accountCheckinErrors.removeValue(forKey: account.id)
+                case .failed(let message):
                     // 签到失败：记录原因，面板卡片显示警示图标；lastCheckinDate 未更新，后续轮次自动重试
-                    self.accountCheckinErrors[account.id] = result.error ?? "未知错误"
+                    self.accountCheckinErrors[account.id] = message
                 }
 
                 // 还有未探测账号时继续：新签到睡 3~10 分钟防风控，纯探测睡 30~60 秒；
@@ -7529,9 +7578,11 @@ final class KimiCodeBarModel: ObservableObject {
                 let remaining = KimiAccountStore.shared.freshAccounts()
                     .filter { $0.provider == .workbuddy && !attemptedThisPass.contains($0.id) }
                 guard !remaining.isEmpty else { return }
-                let delaySeconds = (result.success && !result.already)
-                    ? Double.random(in: 3...10) * 60
-                    : Double.random(in: 30...60)
+                let delaySeconds: Double
+                switch result {
+                case .claimed: delaySeconds = Double.random(in: 3...10) * 60
+                default: delaySeconds = Double.random(in: 30...60)
+                }
                 try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             }
         }
@@ -7681,14 +7732,30 @@ final class KimiCodeBarModel: ObservableObject {
         }
     }
 
-    /// 切换到指定 WorkBuddy 账号并启动 / 重启客户端。
-    /// 先把该账号的 token 对 + 快照写回 auth 文件（使 WorkBuddy 启动后使用该账号），
-    /// 再终止旧进程并重新启动。逻辑迁移自 wbSwitch 项目。
+    /// 切换到指定 WorkBuddy 账号并启动客户端。
+    /// 顺序：结束客户端 → 等待进程退出 → 写认证文件 → 启动 → 校验当前 UID。
+    /// WorkBuddy 5.12+ 会监听认证文件外部修改，运行中直接写入会被客户端回写覆盖。
     func launchWorkBuddy(account: KimiAccount) {
-        WorkBuddyService.shared.switchTo(account: account)
-        WorkBuddyService.shared.restartWorkBuddy { [weak self] in
-            self?.isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
-            self?.workBuddyActiveUID = WorkBuddyService.shared.currentActiveUID()
+        let accountID = account.id
+        accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
+        Task { @MainActor in
+            guard await WorkBuddyService.shared.terminateWorkBuddy() else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法退出 WorkBuddy，请稍后重试")
+                isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
+                return
+            }
+            let latest = KimiAccountStore.shared.freshAccount(id: accountID) ?? account
+            guard WorkBuddyService.shared.switchTo(account: latest) else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("切换账号失败：无法写入 WorkBuddy 登录信息")
+                return
+            }
+            guard await WorkBuddyService.shared.openWorkBuddy() else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法启动 WorkBuddy")
+                return
+            }
+            accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
+            isWorkBuddyRunning = true
+            workBuddyActiveUID = WorkBuddyService.shared.currentActiveUID()
         }
     }
 

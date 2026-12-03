@@ -4176,6 +4176,94 @@
           }
         }
       }
+    },
+    "今日 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today %@"
+          }
+        }
+      }
+    },
+    "连续签到 %d 天" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d-day check-in streak"
+          }
+        }
+      }
+    },
+    "%1$@ 积分将于 %2$@ 到期" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ credits expire on %2$@"
+          }
+        }
+      }
+    },
+    "切换失败：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch failed: %@"
+          }
+        }
+      }
+    },
+    "无法退出 WorkBuddy，请稍后重试" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to quit WorkBuddy. Please try again later."
+          }
+        }
+      }
+    },
+    "切换账号失败：无法写入 WorkBuddy 登录信息" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account switch failed: unable to write the WorkBuddy sign-in info."
+          }
+        }
+      }
+    },
+    "无法启动 WorkBuddy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to launch WorkBuddy."
+          }
+        }
+      }
+    },
+    "登录失效，请重新读取本机账号" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session expired. Please read the local account again."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -4,14 +4,40 @@ import CryptoKit
 
 // MARK: - WorkBuddy 积分
 
-/// WorkBuddy 积分查询结果：剩余积分 + 套餐名（如"免费版"/"付费版"）。
+/// WorkBuddy 积分查询结果：剩余积分 + 套餐名 + 最近到期信息。
 struct WorkBuddyCredits: Equatable {
     let remaining: Double
     let tier: String
+    /// 最近一批将到期积分的数量；没有可解析的到期时间时为 0
+    let expiringCredits: Double
+    /// 最近一批积分的到期时间；没有可解析的到期时间时为 nil
+    let expiryDate: Date?
 
     /// 积分展示文本：截断到整数（不四舍五入），不显示小数
     var remainingText: String {
         "\(Int(floor(remaining)))"
+    }
+
+    /// 临期积分展示文本；没有临期信息时为 nil
+    var expiringText: String? {
+        guard let expiryDate, expiringCredits > 0 else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        let calendar = Calendar(identifier: .gregorian)
+        let now = Date()
+        if calendar.isDate(expiryDate, inSameDayAs: now) {
+            formatter.dateFormat = "HH:mm"
+            return LanguageManager.tr("今日 %@", arguments: [formatter.string(from: expiryDate)])
+        }
+        formatter.dateFormat = LanguageManager.resolvedLanguage == .en ? "MMM d" : "M月d日"
+        return formatter.string(from: expiryDate)
+    }
+
+    /// 7 天内到期的积分视为临期
+    var isExpiringSoon: Bool {
+        guard let expiryDate else { return false }
+        return expiryDate.timeIntervalSinceNow <= 7 * 86400
     }
 }
 
@@ -184,9 +210,21 @@ final class WorkBuddyService {
         return ["$wbEncrypted": 1, "envelope": envelopeData.base64EncodedString()]
     }
 
-    /// 写回 auth 文件用的字段值：优先加密信封（5.6+），取不到密钥时回退明文（5.5.x 旧版）
-    private func fieldValueForWrite(_ plaintext: String) -> Any {
-        encryptField(plaintext) ?? plaintext
+    /// 当前 auth 文件是否使用加密字段（WorkBuddy 5.6+）
+    private func authFileUsesEncryptedFields() -> Bool {
+        guard let data = try? Data(contentsOf: authFileURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let auth = json["auth"] as? [String: Any] else { return false }
+        return ["accessToken", "refreshToken"].contains { field in
+            (auth[field] as? [String: Any])?["$wbEncrypted"] != nil
+        }
+    }
+
+    /// 写回 auth 文件用的字段值：当前为加密格式时必须成功加密，取不到密钥就返回 nil 终止切换；
+    /// 仅旧版明文格式才允许回退明文，避免把敏感 Token 降级写入新版认证文件。
+    private func fieldValueForWrite(_ plaintext: String) -> Any? {
+        if let encrypted = encryptField(plaintext) { return encrypted }
+        return authFileUsesEncryptedFields() ? nil : plaintext
     }
 
     // MARK: - 从本地 auth 文件添加账号
@@ -281,96 +319,89 @@ final class WorkBuddyService {
         return f.string(from: Date())
     }
 
-    /// 每日签到（幂等）。Token 快过期时自动刷新。
-    /// 返回 (success, already, error)：success=true 表示签到成功或今日已签到，already=true 表示今日已签过；
-    /// 失败时 error 给出原因（网络错误 / 服务端 msg / 错误码），用于面板展示定位问题。
-    func checkin(account: KimiAccount) async -> (success: Bool, already: Bool, error: String?) {
-        guard var cred = account.workBuddyCredential else { return (false, false, "账号凭证缺失") }
-        if isTokenExpiringSoon(cred.accessToken) {
-            if let refreshed = await refreshToken(cred: cred) {
-                cred = refreshed
-                KimiAccountStore.shared.updateWorkBuddyCredential(id: account.id, credential: refreshed)
+    /// 每日签到结果：区分新领取 / 今日已签 / 活动未开放，避免活动关闭时误记为已签到。
+    enum CheckinOutcome {
+        case claimed(streakDays: Int)
+        case alreadyCheckedIn(streakDays: Int)
+        case inactive
+        case failed(String)
+    }
+
+    /// 每日签到（幂等）。先查官方签到状态：今日已签或活动关闭时不再调用领取接口。
+    func checkin(account: KimiAccount) async -> CheckinOutcome {
+        guard let cred = account.workBuddyCredential else { return .failed("账号凭证缺失") }
+        var currentCred = cred
+
+        // 状态接口失败不阻断领取：旧版或临时网络异常时仍以 daily-checkin 的最终结果为准。
+        let status = await performAuthenticatedRequest(
+            path: "/v2/billing/meter/checkin-activity-status",
+            accountID: account.id,
+            cred: &currentCred,
+        )
+        if case .success(let data, _) = status,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           (json["code"] as? NSNumber)?.intValue == 0,
+           let statusData = json["data"] as? [String: Any] {
+            let streakDays = (statusData["streak_days"] as? NSNumber)?.intValue ?? 0
+            if (statusData["today_checked_in"] as? Bool) == true {
+                return .alreadyCheckedIn(streakDays: streakDays)
+            }
+            if (statusData["active"] as? Bool) == false {
+                return .inactive
             }
         }
 
+        let result = await performAuthenticatedRequest(
+            path: "/v2/billing/meter/daily-checkin",
+            accountID: account.id,
+            cred: &currentCred,
+        )
         let data: Data
-        do {
-            let (raw, _) = try await session.data(for: makeRequest(path: "/v2/billing/meter/daily-checkin", cred: cred))
-            data = raw
-        } catch {
-            return (false, false, error.localizedDescription)
+        switch result {
+        case .success(let rawData, _): data = rawData
+        case .unauthorized: return .failed("登录失效，请重新读取本机账号")
+        case .failed(let message): return .failed(message)
         }
+
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return (false, false, "响应解析失败")
+            return .failed("响应解析失败")
         }
-
-        let code = (json["code"] as? NSNumber)?.intValue ?? (json["code"] as? Int) ?? -1
+        let code = (json["code"] as? NSNumber)?.intValue ?? -1
         let msg = (json["msg"] as? String) ?? ""
+        let streakDays = ((json["data"] as? [String: Any])?["streak_days"] as? NSNumber)?.intValue ?? 0
 
-        if code == 0 { return (true, false, nil) }
-        if code == 10001 { return (true, true, nil) }
+        if code == 0 { return .claimed(streakDays: streakDays) }
+        if code == 10001 { return .alreadyCheckedIn(streakDays: streakDays) }
         let lowerMsg = msg.lowercased()
         if lowerMsg.contains("already") || msg.contains("已签") || msg.contains("已领") || msg.contains("今日已") {
-            return (true, true, nil)
+            return .alreadyCheckedIn(streakDays: streakDays)
         }
-        return (false, false, msg.isEmpty ? "code \(code)" : msg)
+        return .failed(msg.isEmpty ? "code \(code)" : msg)
     }
 
     // MARK: - 查积分
 
-    /// 查询指定账号的剩余积分 + 套餐名。
-    /// 返回 WorkBuddyFetchOutcome 让调用方区分 401 失效 / 网络错误 / 正常成功三种状态。
-    /// Token 快过期或签发超 1 天时自动换新（每日保活，防止服务端清理会话）；
-    /// 请求被 401/403 拒绝时用官方刷新端点重放一次再判定。
+    /// 查询指定账号的剩余积分 + 套餐名 + 最近到期信息。
+    /// Token 快过期或签发超 1 天时自动换新；请求被 401/403 拒绝时刷新后重放一次。
     func fetchCredits(account: KimiAccount) async -> WorkBuddyFetchOutcome {
         guard var cred = account.workBuddyCredential else {
             return .failed("账号凭证缺失")
         }
 
-        var didRetryAfterRefresh = false
-        while true {
-            if isTokenExpiringSoon(cred.accessToken) || isTokenStale(cred.accessToken) {
-                if let refreshed = await refreshToken(cred: cred) {
-                    cred = refreshed
-                    KimiAccountStore.shared.updateWorkBuddyCredential(id: account.id, credential: refreshed)
-                } else if isTokenExpiringSoon(cred.accessToken) {
-                    // 临近过期还刷不动，按 unauthorized 处理
-                    return .unauthorized
-                }
-            }
-
-            let request = makeRequest(path: "/v2/billing/meter/get-user-resource", cred: cred)
-            let data: Data
-            let http: HTTPURLResponse
-            do {
-                let (rawData, response) = try await session.data(for: request)
-                guard let httpResponse = response as? HTTPURLResponse else {
-                    return .failed("服务端响应格式异常")
-                }
-                data = rawData
-                http = httpResponse
-            } catch {
-                return .failed("网络错误：\(error.localizedDescription)")
-            }
-
-            // 401/403 = SSO session 失效（access_token JWT 没过期但服务端 session 表里查不到 sid）。
-            // 会话仍存活但 token 被拒时，官方刷新端点重放一次即可恢复；
-            // 会话已被服务端重置（refresh 返回 12153）时刷新必然失败，按 unauthorized 处理。
-            if http.statusCode == 401 || http.statusCode == 403 {
-                if !didRetryAfterRefresh, let refreshed = await refreshToken(cred: cred) {
-                    didRetryAfterRefresh = true
-                    cred = refreshed
-                    KimiAccountStore.shared.updateWorkBuddyCredential(id: account.id, credential: refreshed)
-                    continue
-                }
-                return .unauthorized
-            }
-            if http.statusCode != 200 {
-                return .failed("HTTP \(http.statusCode)")
-            }
+        let result = await performAuthenticatedRequest(
+            path: "/v2/billing/meter/get-user-resource",
+            accountID: account.id,
+            cred: &cred,
+        )
+        let data: Data
+        switch result {
+        case .success(let rawData, _): data = rawData
+        case .unauthorized: return .unauthorized
+        case .failed(let message): return .failed(message)
+        }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = (json["code"] as? NSNumber)?.intValue ?? (json["code"] as? Int) else {
+              let code = (json["code"] as? NSNumber)?.intValue else {
             return .failed("响应解析失败")
         }
         if code != 0 {
@@ -384,19 +415,21 @@ final class WorkBuddyService {
 
         var total: Double = 0
         var tierName = ""
+        var nearestExpiry: Date?
+        var nearestExpiryCredits: Double = 0
         for acc in accounts {
-            let cycleRemain: Double = {
-                if let r = acc["CycleCapacityRemainPrecise"] as? Double { return r }
-                if let r = acc["CycleCapacityRemainPrecise"] as? String, let v = Double(r) { return v }
-                if let r = acc["CycleCapacityRemain"] as? Double { return r }
-                if let r = acc["CycleCapacityRemain"] as? Int { return Double(r) }
-                return 0
-            }()
+            let cycleRemain = preciseRemain(acc)
             total += cycleRemain
-            if tierName.isEmpty, cycleRemain > 0 {
-                if let name = acc["PackageName"] as? String, !name.isEmpty {
-                    tierName = name
-                }
+            if tierName.isEmpty, cycleRemain > 0,
+               let name = acc["PackageName"] as? String, !name.isEmpty {
+                tierName = name
+            }
+            guard cycleRemain > 0,
+                  let expiry = parseBillingDate(acc["CycleEndTime"] ?? acc["ExpiredTime"]),
+                  expiry > Date() else { continue }
+            if nearestExpiry == nil || expiry < nearestExpiry! {
+                nearestExpiry = expiry
+                nearestExpiryCredits = cycleRemain
             }
         }
         if tierName.isEmpty {
@@ -408,8 +441,93 @@ final class WorkBuddyService {
             }
         }
 
-        return .success(WorkBuddyCredits(remaining: total, tier: simplifyTier(tierName)))
-        } // while true
+        return .success(WorkBuddyCredits(
+            remaining: total,
+            tier: simplifyTier(tierName),
+            expiringCredits: nearestExpiryCredits,
+            expiryDate: nearestExpiry
+        ))
+    }
+
+    // MARK: - 带认证重试的请求
+
+    private enum AuthenticatedResponse {
+        case success(Data, WorkBuddyCredential)
+        case unauthorized
+        case failed(String)
+    }
+
+    /// 统一的认证请求：调用前按需刷新 Token，401/403 时刷新后重放一次。
+    /// 积分查询与签到共用，保证两条后台链不会各自使用过期凭证。
+    private func performAuthenticatedRequest(
+        path: String,
+        accountID: UUID,
+        cred: inout WorkBuddyCredential,
+    ) async -> AuthenticatedResponse {
+        if isTokenExpiringSoon(cred.accessToken) || isTokenStale(cred.accessToken) {
+            if let refreshed = await refreshCredential(cred, accountID: accountID) {
+                cred = refreshed
+            } else if isTokenExpiringSoon(cred.accessToken) {
+                return .unauthorized
+            }
+        }
+
+        var didRetryAfterRefresh = false
+        while true {
+            let request = makeRequest(path: path, cred: cred)
+            let data: Data
+            let http: HTTPURLResponse
+            do {
+                let (rawData, response) = try await session.data(for: request)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    return .failed("服务端响应格式异常")
+                }
+                data = rawData
+                http = httpResponse
+            } catch {
+                return .failed("网络错误：\(error.localizedDescription)")
+            }
+
+            // 401/403 = SSO session 失效；会话仍存活时官方刷新端点重放一次即可恢复。
+            if http.statusCode == 401 || http.statusCode == 403 {
+                if !didRetryAfterRefresh, let refreshed = await refreshCredential(cred, accountID: accountID) {
+                    didRetryAfterRefresh = true
+                    cred = refreshed
+                    continue
+                }
+                return .unauthorized
+            }
+            if http.statusCode != 200 {
+                return .failed("HTTP \(http.statusCode)")
+            }
+            return .success(data, cred)
+        }
+    }
+
+    // MARK: - 刷新 Token（按账号单飞，避免并发轮换同一个 refresh token）
+
+    private let refreshLock = NSLock()
+    private var refreshTasks: [UUID: Task<WorkBuddyCredential?, Never>] = [:]
+
+    /// 同一账号同一时刻只允许一个刷新请求；后续调用等待同一个任务，避免 refresh token 被重复轮换。
+    private func refreshCredential(_ cred: WorkBuddyCredential, accountID: UUID) async -> WorkBuddyCredential? {
+        refreshLock.lock()
+        if let existing = refreshTasks[accountID] {
+            refreshLock.unlock()
+            return await existing.value
+        }
+        let task = Task { await self.refreshToken(cred: cred) }
+        refreshTasks[accountID] = task
+        refreshLock.unlock()
+
+        let refreshed = await task.value
+        refreshLock.lock()
+        if refreshTasks[accountID] == task { refreshTasks.removeValue(forKey: accountID) }
+        refreshLock.unlock()
+        if let refreshed {
+            KimiAccountStore.shared.updateWorkBuddyCredential(id: accountID, credential: refreshed)
+        }
+        return refreshed
     }
 
     // MARK: - 刷新 Token
@@ -459,7 +577,7 @@ final class WorkBuddyService {
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let version = info["CFBundleShortVersionString"] as? String,
               !version.isEmpty else {
-            return "5.11.0"  // 兜底版本随 WorkBuddy 当前大版本跟进（2026-11）；正常路径读本机 Info.plist 走不到兜底
+            return "5.12.3"  // 兜底版本随 WorkBuddy 当前大版本跟进（2026-12）；正常路径读本机 Info.plist 走不到兜底
         }
         return version
     }()
@@ -507,55 +625,91 @@ final class WorkBuddyService {
 
     // MARK: - 切换账号（写 auth 文件）
 
-    /// 将指定账号的 token 对 + 快照写回 auth 文件，使下次启动 WorkBuddy 时使用该账号。
-    /// 逻辑迁移自 wbSwitch 项目。返回是否成功写入。
+    /// 切换账号：调用方必须先结束 WorkBuddy 进程。
+    /// 快照只保留账号资料；access/refresh Token 始终以账号池中最新值为准并重新加密写回，
+    /// 避免历史快照里的旧 Token 覆盖后续刷新结果。
     @discardableResult
     func switchTo(account: KimiAccount) -> Bool {
         guard let cred = account.workBuddyCredential else { return false }
-
         guard var curJson = readAuthJSONWithRetry() else { return false }
 
-        // 若目标账号已是当前账号，无需切换
-        if let curUid = (curJson["account"] as? [String: Any])?["uid"] as? String, curUid == cred.uid {
-            return true
-        }
+        let previousUID = (curJson["account"] as? [String: Any])?["uid"] as? String
+        if previousUID == cred.uid { return true }
 
-        var accountObj: [String: Any]
-        var authObj: [String: Any]
-
+        var accountObj = (curJson["account"] as? [String: Any]) ?? [:]
+        var authObj = (curJson["auth"] as? [String: Any]) ?? [:]
         if let accountData = cred.accountSnapshot,
-           let authData = cred.authSnapshot,
-           let snapAccount = try? JSONSerialization.jsonObject(with: accountData) as? [String: Any],
-           let snapAuth = try? JSONSerialization.jsonObject(with: authData) as? [String: Any] {
+           let snapAccount = try? JSONSerialization.jsonObject(with: accountData) as? [String: Any] {
             accountObj = snapAccount
+        }
+        if let authData = cred.authSnapshot,
+           let snapAuth = try? JSONSerialization.jsonObject(with: authData) as? [String: Any] {
             authObj = snapAuth
-        } else {
-            accountObj = (curJson["account"] as? [String: Any]) ?? [:]
-            authObj = (curJson["auth"] as? [String: Any]) ?? [:]
-            accountObj["uid"] = cred.uid
-            accountObj["nickname"] = fieldValueForWrite(cred.nickname)
-            authObj["accessToken"] = fieldValueForWrite(cred.accessToken)
-            authObj["refreshToken"] = fieldValueForWrite(cred.refreshToken)
-            authObj["domain"] = cred.domain
-            if authObj["tokenType"] == nil {
-                authObj["tokenType"] = "Bearer"
-            }
         }
 
-        backupAuthFile()
+        guard let encryptedNickname = fieldValueForWrite(cred.nickname),
+              let encryptedAccessToken = fieldValueForWrite(cred.accessToken),
+              let encryptedRefreshToken = fieldValueForWrite(cred.refreshToken) else {
+            return false
+        }
 
+        accountObj["uid"] = cred.uid
+        accountObj["nickname"] = encryptedNickname
+        authObj["accessToken"] = encryptedAccessToken
+        authObj["refreshToken"] = encryptedRefreshToken
+        authObj["domain"] = cred.domain
+        authObj["tokenType"] = "Bearer"
+        updateAuthTimestamps(&authObj, accessToken: cred.accessToken, refreshToken: cred.refreshToken)
+
+        for key in ["accounts", "allAccounts"] {
+            guard var list = curJson[key] as? [[String: Any]], !list.isEmpty else { continue }
+            if let index = list.firstIndex(where: { ($0["uid"] as? String) == cred.uid }) {
+                list[index].merge(accountObj) { _, new in new }
+            } else if let previousUID,
+                      let index = list.firstIndex(where: { ($0["uid"] as? String) == previousUID }) {
+                list[index] = accountObj
+            } else {
+                list.insert(accountObj, at: 0)
+            }
+            curJson[key] = list
+        }
+
+        guard backupAuthFile() else { return false }
         curJson["account"] = accountObj
         curJson["auth"] = authObj
 
-        guard let newData = try? JSONSerialization.data(withJSONObject: curJson, options: [.prettyPrinted]) else {
+        guard let newData = try? JSONSerialization.data(withJSONObject: curJson, options: [.prettyPrinted, .sortedKeys]) else {
             return false
         }
         do {
             try newData.write(to: authFileURL, options: [.atomic])
-            return true
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authFileURL.path)
+            return currentActiveUID() == cred.uid
         } catch {
             return false
         }
+    }
+
+    /// 按 JWT 的 exp/iat 同步认证文件里的时间戳（毫秒），避免客户端按旧快照时间误判会话过期。
+    private func updateAuthTimestamps(
+        _ authObj: inout [String: Any],
+        accessToken: String,
+        refreshToken: String,
+    ) {
+        let now = Date().timeIntervalSince1970
+        let accessExpiry = tokenExpiryDate(accessToken)
+        let refreshExpiry = tokenExpiryDate(refreshToken)
+        let issuedAt = decodeJWTPayload(accessToken)?["iat"] as? Double
+
+        if let accessExpiry {
+            authObj["expiresAt"] = Int(accessExpiry.timeIntervalSince1970 * 1000)
+            authObj["expiresIn"] = Int(max(0, accessExpiry.timeIntervalSince1970 - now))
+        }
+        if let refreshExpiry {
+            authObj["refreshExpiresAt"] = Int(refreshExpiry.timeIntervalSince1970 * 1000)
+            authObj["refreshExpiresIn"] = Int(max(0, refreshExpiry.timeIntervalSince1970 - now))
+        }
+        authObj["lastRefreshTime"] = Int((issuedAt ?? now) * 1000)
     }
 
     private func readAuthJSONWithRetry() -> [String: Any]? {
@@ -571,36 +725,112 @@ final class WorkBuddyService {
         return nil
     }
 
-    private func backupAuthFile() {
+    /// 备份当前认证文件：目录 0700、文件 0600，仅保留最近 20 份。
+    private func backupAuthFile() -> Bool {
+        let fileManager = FileManager.default
         let backupDir = authFileURL.deletingLastPathComponent()
             .appendingPathComponent("auth-backups", isDirectory: true)
-        try? FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
-        let ts = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-        let backupURL = backupDir.appendingPathComponent("workbuddy-desktop.\(ts).info")
-        try? FileManager.default.copyItem(at: authFileURL, to: backupURL)
+        do {
+            try fileManager.createDirectory(
+                at: backupDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupDir.path)
+            let ts = ISO8601DateFormatter().string(from: Date())
+                .replacingOccurrences(of: ":", with: "-")
+            let backupURL = backupDir.appendingPathComponent("workbuddy-desktop.\(ts).info")
+            try fileManager.copyItem(at: authFileURL, to: backupURL)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+
+            let backups = try fileManager.contentsOfDirectory(
+                at: backupDir,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ).filter { $0.lastPathComponent.hasPrefix("workbuddy-desktop.") && $0.pathExtension == "info" }
+            // 历史备份统一收紧权限；清理失败不影响本次切换
+            for file in backups {
+                try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
+            let sorted = (try? backups.sorted {
+                let lhs = try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+                let rhs = try $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+                return lhs > rhs
+            }) ?? []
+            for old in sorted.dropFirst(20) {
+                try? fileManager.removeItem(at: old)
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     // MARK: - 启动 / 重启 WorkBuddy
 
+    private static let workBuddyBundleIdentifiers: Set<String> = [
+        "com.tencent.workbuddy.mac",   // WorkBuddy 5.12.3 实际 Bundle ID
+        "com.tencent.WorkBuddy",       // 旧版兜底
+    ]
+
+    private var runningWorkBuddyApps: [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter {
+            Self.workBuddyBundleIdentifiers.contains($0.bundleIdentifier ?? "")
+                || $0.bundleURL?.lastPathComponent == "WorkBuddy.app"
+        }
+    }
+
+    private var workBuddyAppURL: URL? {
+        let defaultURL = URL(fileURLWithPath: "/Applications/WorkBuddy.app")
+        if FileManager.default.fileExists(atPath: defaultURL.path) { return defaultURL }
+        for identifier in Self.workBuddyBundleIdentifiers {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
+                return url
+            }
+        }
+        return nil
+    }
+
     func isWorkBuddyRunning() -> Bool {
-        NSWorkspace.shared.runningApplications.contains {
-            $0.bundleIdentifier == "com.tencent.WorkBuddy" || $0.bundleURL?.lastPathComponent == "WorkBuddy.app"
+        !runningWorkBuddyApps.isEmpty
+    }
+
+    /// 请求 WorkBuddy 退出并等待进程真正结束；优雅退出超时后才强制结束。
+    func terminateWorkBuddy() async -> Bool {
+        let apps = runningWorkBuddyApps
+        guard !apps.isEmpty else { return true }
+        for app in apps { app.terminate() }
+        for _ in 0..<50 {
+            if !isWorkBuddyRunning() { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        for app in apps where !app.isTerminated { app.forceTerminate() }
+        for _ in 0..<30 {
+            if !isWorkBuddyRunning() { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return !isWorkBuddyRunning()
+    }
+
+    /// 启动 WorkBuddy；返回是否成功拉起。
+    @discardableResult
+    func openWorkBuddy() async -> Bool {
+        guard let url = workBuddyAppURL else { return false }
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            return true
+        } catch {
+            return false
         }
     }
 
     func restartWorkBuddy(completion: (@MainActor () -> Void)? = nil) {
-        let apps = NSWorkspace.shared.runningApplications.filter {
-            $0.bundleIdentifier == "com.tencent.WorkBuddy" || $0.bundleURL?.lastPathComponent == "WorkBuddy.app"
-        }
-        for app in apps {
-            app.terminate()
-        }
         Task {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            let url = URL(fileURLWithPath: "/Applications/WorkBuddy.app")
-            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard await terminateWorkBuddy() else {
+                await MainActor.run { completion?() }
+                return
+            }
+            await openWorkBuddy()
             await MainActor.run { completion?() }
         }
     }
@@ -638,15 +868,48 @@ final class WorkBuddyService {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    // MARK: - 套餐名简化
+    /// 把积分包的到期时间解析为 Date；兼容服务端的 "yyyy-MM-dd HH:mm:ss"、ISO8601 与秒/毫秒时间戳。
+    private func parseBillingDate(_ value: Any?) -> Date? {
+        if let timestamp = value as? Double {
+            return Date(timeIntervalSince1970: timestamp > 1e12 ? timestamp / 1000 : timestamp)
+        }
+        if let timestamp = value as? Int {
+            return Date(timeIntervalSince1970: Double(timestamp) > 1e12 ? Double(timestamp) / 1000 : Double(timestamp))
+        }
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        if let timestamp = Double(text) {
+            return Date(timeIntervalSince1970: timestamp > 1e12 ? timestamp / 1000 : timestamp)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mm:ss.SSSZ", "yyyy-MM-dd"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: text) { return date }
+        }
+        return ISO8601DateFormatter().date(from: text)
+    }
 
+    /// 读取积分包的 CycleCapacityRemainPrecise（字符串或数字）
+    private func preciseRemain(_ acc: [String: Any]) -> Double {
+        if let r = acc["CycleCapacityRemainPrecise"] as? Double { return r }
+        if let r = acc["CycleCapacityRemainPrecise"] as? String, let v = Double(r) { return v }
+        if let r = acc["CycleCapacityRemain"] as? Double { return r }
+        if let r = acc["CycleCapacityRemain"] as? Int { return Double(r) }
+        return 0
+    }
+
+    /// 套餐名简化：保留标准/高级/旗舰等付费档位，体验/裂变包归为免费版。
     private func simplifyTier(_ packageName: String) -> String {
         if packageName.isEmpty { return "" }
+        if packageName.contains("旗舰") { return "旗舰版" }
+        if packageName.contains("高级") || packageName.contains("Advanced") { return "高级版" }
+        if packageName.contains("标准") || packageName.contains("Standard") || packageName.contains("专业")
+            || packageName.contains("Pro") || packageName.contains("付费") {
+            return "标准版"
+        }
         if packageName.contains("体验") || packageName.contains("裂变") || packageName.contains("个人") {
             return "免费版"
-        }
-        if packageName.contains("专业") || packageName.contains("Pro") || packageName.contains("付费") {
-            return "付费版"
         }
         return packageName.replacingOccurrences(of: "CodeBuddy", with: "")
     }
