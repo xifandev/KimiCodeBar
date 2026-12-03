@@ -2046,16 +2046,34 @@ private struct AccountHoverBubbleLayer: View {
                 // 按行数估算气泡高度（每行约 14pt + 内边距 10pt），仅用于决定上翻还是下翻
                 let estimatedHeight = CGFloat(message.components(separatedBy: "\n").count) * 14 + 12
                 let placeAbove = frame.minY - clipTop >= estimatedHeight + 10
-                ZStack(alignment: .topTrailing) {
-                    Color.clear
-                    CheckinInfoBubble(message: message)
-                        .alignmentGuide(.top) { dimensions in
-                            placeAbove ? frame.minY - 4 - dimensions.height : frame.maxY + 4
-                        }
-                        .offset(x: -8)
-                        .transition(.opacity)
+                // 用定高 frame + 对齐锚点定位，气泡自身高度无需预先得知：
+                // 上方：frame 从图层顶到卡片上沿 4pt 处，气泡贴其底边
+                // 下方：frame 从卡片下沿 4pt 处到图层底，气泡贴其顶边
+                Group {
+                    if placeAbove {
+                        let bottom = frame.minY - 4
+                        CheckinInfoBubble(message: message)
+                            .frame(
+                                width: proxy.size.width,
+                                height: max(bottom, 0),
+                                alignment: .bottomTrailing
+                            )
+                            // 卡片贴图层顶时允许气泡越出图层顶（如借用上方 Header 空间）
+                            .offset(y: min(bottom, 0))
+                    } else {
+                        let top = frame.maxY + 4
+                        CheckinInfoBubble(message: message)
+                            .frame(
+                                width: proxy.size.width,
+                                height: max(proxy.size.height - top, 0),
+                                alignment: .topTrailing
+                            )
+                            // frame 整体下移到卡片下沿，气泡贴 frame 顶边
+                            .offset(y: top)
+                    }
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height)
+                .offset(x: -8)
+                .transition(.opacity)
             }
         }
         .allowsHitTesting(false)
@@ -2580,8 +2598,10 @@ private struct WorkBuddyCard: View {
         // 多账号形态关闭，改由列表层统一绘制，避免被滚动列表裁剪
         .overlay(alignment: .topTrailing) {
             if showsOwnBubble, isHoveredCard, let hoverMessage {
+                // 40pt 定高 frame + 底边对齐：无论单行还是双行文案，气泡底边都固定在卡片上方 4pt
                 CheckinInfoBubble(message: hoverMessage)
-                    .offset(x: -8, y: -40)
+                    .frame(height: 40, alignment: .bottomTrailing)
+                    .offset(x: -8, y: -44)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
