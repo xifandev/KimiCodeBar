@@ -4188,17 +4188,6 @@
         }
       }
     },
-    "连续签到 %d 天" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d-day check-in streak"
-          }
-        }
-      }
-    },
     "%1$@ 积分将于 %2$@ 到期" : {
       "extractionState" : "manual",
       "localizations" : {

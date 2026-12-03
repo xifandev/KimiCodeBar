@@ -321,8 +321,8 @@ final class WorkBuddyService {
 
     /// 每日签到结果：区分新领取 / 今日已签 / 活动未开放，避免活动关闭时误记为已签到。
     enum CheckinOutcome {
-        case claimed(streakDays: Int)
-        case alreadyCheckedIn(streakDays: Int)
+        case claimed
+        case alreadyCheckedIn
         case inactive
         case failed(String)
     }
@@ -342,9 +342,8 @@ final class WorkBuddyService {
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            (json["code"] as? NSNumber)?.intValue == 0,
            let statusData = json["data"] as? [String: Any] {
-            let streakDays = (statusData["streak_days"] as? NSNumber)?.intValue ?? 0
             if (statusData["today_checked_in"] as? Bool) == true {
-                return .alreadyCheckedIn(streakDays: streakDays)
+                return .alreadyCheckedIn
             }
             if (statusData["active"] as? Bool) == false {
                 return .inactive
@@ -368,13 +367,12 @@ final class WorkBuddyService {
         }
         let code = (json["code"] as? NSNumber)?.intValue ?? -1
         let msg = (json["msg"] as? String) ?? ""
-        let streakDays = ((json["data"] as? [String: Any])?["streak_days"] as? NSNumber)?.intValue ?? 0
 
-        if code == 0 { return .claimed(streakDays: streakDays) }
-        if code == 10001 { return .alreadyCheckedIn(streakDays: streakDays) }
+        if code == 0 { return .claimed }
+        if code == 10001 { return .alreadyCheckedIn }
         let lowerMsg = msg.lowercased()
         if lowerMsg.contains("already") || msg.contains("已签") || msg.contains("已领") || msg.contains("今日已") {
-            return .alreadyCheckedIn(streakDays: streakDays)
+            return .alreadyCheckedIn
         }
         return .failed(msg.isEmpty ? "code \(code)" : msg)
     }

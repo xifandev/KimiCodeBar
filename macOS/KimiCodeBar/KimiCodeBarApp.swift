@@ -1889,10 +1889,16 @@ struct AccountQuotaListView: View {
                                     hoveredID: $hoveredAccountID,
                                     onTap: { model.setPrimaryAccount(account.id) }
                                 ))
+                                .anchorPreference(key: AccountRowAnchorKey.self, value: .bounds) { [account.id: $0] }
                         }
                     }
                 }
             }
+        }
+        // 平铺形态的悬停气泡由列表层统一绘制；列表上方是面板 Header（约 44pt），可安全借用
+        .overlayPreferenceValue(AccountRowAnchorKey.self) { anchors in
+            AccountHoverBubbleLayer(anchors: anchors, hoveredID: hoveredAccountID, fixedClipTop: -44)
+                .allowsHitTesting(false)
         }
         .onAppear {
             // 默认展开含主账号的折叠卡，面板打开即见正在使用的服务商
@@ -1948,9 +1954,9 @@ private struct ProviderAccountCard: View {
         if account.provider == .deepseek {
             DeepSeekBalanceCard(account: account)
         } else if account.provider == .workbuddy {
-            WorkBuddyCard(account: account)
+            WorkBuddyCard(account: account, showsOwnBubble: false)
         } else if account.provider == .qoderCN {
-            QoderCNCard(account: account)
+            QoderCNCard(account: account, showsOwnBubble: false)
         } else if account.provider == .antigravity {
             AntigravityQuotaCard(account: account, isPrimary: isPrimary)
         } else if account.provider == .codex {
@@ -1958,6 +1964,101 @@ private struct ProviderAccountCard: View {
         } else {
             AccountQuotaCard(account: account, isPrimary: isPrimary)
         }
+    }
+}
+
+// MARK: - 账号卡片悬停气泡（列表层统一绘制）
+
+/// 账号卡片悬停信息：错误优先，其次临期积分。
+@MainActor
+private enum AccountHoverMessage {
+    static func make(for account: KimiAccount) -> String? {
+        switch account.provider {
+        case .workbuddy:
+            let model = KimiCodeBarModel.shared
+            var messages: [String] = []
+            if let error = model.accountWorkBuddySwitchErrors[account.id] {
+                messages.append(LanguageManager.tr("切换失败：%@", arguments: [error]))
+            }
+            if let error = model.accountCheckinErrors[account.id] {
+                messages.append(LanguageManager.tr("签到失败：%@", arguments: [error]))
+            }
+            if let credits = model.accountWorkBuddyCredits[account.id], let expiryText = credits.expiringText {
+                let amount = "\(Int(floor(credits.expiringCredits)))"
+                messages.append(LanguageManager.tr("%1$@ 积分将于 %2$@ 到期", arguments: [amount, expiryText]))
+            }
+            return messages.isEmpty ? nil : messages.joined(separator: "\n")
+        case .qoderCN:
+            let manager = QoderAccountManager.shared
+            if let error = manager.checkinErrors[account.id] {
+                return LanguageManager.tr("签到失败：%@", arguments: [error])
+            }
+            return manager.checkinBlocked[account.id]
+        default:
+            return nil
+        }
+    }
+}
+
+/// 多账号列表里各行卡片的位置（列表坐标系），供气泡层定位
+private struct AccountRowAnchorKey: PreferenceKey {
+    static var defaultValue: [UUID: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [UUID: Anchor<CGRect>], nextValue: () -> [UUID: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// 卡包内各行卡片的位置（卡包坐标系）。与 AccountRowAnchorKey 分开，
+/// 避免卡包内的行冒泡到外层平铺列表后重复绘制气泡
+private struct FoldRowAnchorKey: PreferenceKey {
+    static var defaultValue: [UUID: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [UUID: Anchor<CGRect>], nextValue: () -> [UUID: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// 卡包滚动视口的位置；气泡不得越过其上沿，否则会被滚动区裁掉
+private struct FoldViewportAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// 列表级悬停气泡层：画在滚动裁剪区之外。
+/// 卡片上方空间足够时画在卡片正上方，否则翻到卡片正下方；两者都不会被裁剪。
+private struct AccountHoverBubbleLayer: View {
+    let anchors: [UUID: Anchor<CGRect>]
+    let hoveredID: UUID?
+    /// 气泡不得越过的上沿（列表坐标系）；默认 0 即容器顶部
+    var fixedClipTop: CGFloat = 0
+    /// 传入了滚动视口时，以视口上沿为准（覆盖 fixedClipTop）
+    var viewportAnchor: Anchor<CGRect>? = nil
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let hoveredID,
+               let anchor = anchors[hoveredID],
+               let account = KimiCodeBarModel.shared.accounts.first(where: { $0.id == hoveredID }),
+               let message = AccountHoverMessage.make(for: account) {
+                let frame = proxy[anchor]
+                let clipTop = viewportAnchor.map { proxy[$0].minY } ?? fixedClipTop
+                // 按行数估算气泡高度（每行约 14pt + 内边距 10pt），仅用于决定上翻还是下翻
+                let estimatedHeight = CGFloat(message.components(separatedBy: "\n").count) * 14 + 12
+                let placeAbove = frame.minY - clipTop >= estimatedHeight + 10
+                ZStack(alignment: .topTrailing) {
+                    Color.clear
+                    CheckinInfoBubble(message: message)
+                        .alignmentGuide(.top) { dimensions in
+                            placeAbove ? frame.minY - 4 - dimensions.height : frame.maxY + 4
+                        }
+                        .offset(x: -8)
+                        .transition(.opacity)
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -2040,6 +2141,7 @@ private struct ProviderFoldCard: View {
                             .opacity(isOpen ? 1 : 0)
                             .offset(y: isOpen ? 0 : 5)
                             .animation(revealAnimation(for: index), value: isOpen)
+                            .anchorPreference(key: FoldRowAnchorKey.self, value: .bounds) { [account.id: $0] }
                     }
                 }
                 .padding(8)
@@ -2057,6 +2159,7 @@ private struct ProviderFoldCard: View {
             .allowsHitTesting(isOpen)
             .onPreferenceChange(FoldListHeightKey.self) { contentHeight = $0 }
             .animation(expandAnimation, value: contentHeight)
+            .anchorPreference(key: FoldViewportAnchorKey.self, value: .bounds) { $0 }
         }
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -2065,6 +2168,20 @@ private struct ProviderFoldCard: View {
                 .stroke(Color.kimiBlue.opacity(isOpen ? 0.45 : 0), lineWidth: 1)
                 .animation(.easeOut(duration: isOpen ? 0.24 : 0.18), value: isOpen)
         )
+        // 悬停气泡画在卡包最外层（clipShape 与滚动区裁剪之外），第一行放不下时自动翻到卡片下方
+        .overlayPreferenceValue(FoldRowAnchorKey.self) { anchors in
+            Color.clear
+                .allowsHitTesting(false)
+                .overlayPreferenceValue(FoldViewportAnchorKey.self) { viewport in
+                    if isOpen {
+                        AccountHoverBubbleLayer(
+                            anchors: anchors,
+                            hoveredID: hoveredAccountID,
+                            viewportAnchor: viewport
+                        )
+                    }
+                }
+        }
     }
 
     private var header: some View {
@@ -2310,6 +2427,8 @@ private struct PhoneCopyIcon: View {
 /// 积分用星星图标 ✦ 暗示（区别于余额 ¥ 符号）。
 private struct WorkBuddyCard: View {
     let account: KimiAccount
+    /// 单账号形态下由卡片自己画悬停气泡；放进多账号列表时关闭，交给列表层绘制
+    var showsOwnBubble = true
 
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
@@ -2353,19 +2472,9 @@ private struct WorkBuddyCard: View {
         checkinWarning != nil || switchError != nil
     }
 
-    /// 悬停卡片时展示的完整信息：错误优先，其次签到天数与临期积分
+    /// 悬停卡片时展示的完整信息：错误优先，其次临期积分（统一由 AccountHoverMessage 生成）
     private var hoverMessage: String? {
-        var messages: [String] = []
-        if let switchError { messages.append(switchError) }
-        if let checkinWarning { messages.append(checkinWarning) }
-        if let streakDays = model.accountWorkBuddyCheckinStreaks[account.id], streakDays > 0 {
-            messages.append(languageManager.tr("连续签到 %d 天", arguments: [streakDays]))
-        }
-        if let credits, let expiryText = credits.expiringText {
-            let amount = "\(Int(floor(credits.expiringCredits)))"
-            messages.append(languageManager.tr("%1$@ 积分将于 %2$@ 到期", arguments: [amount, expiryText]))
-        }
-        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+        AccountHoverMessage.make(for: account)
     }
 
     var body: some View {
@@ -2467,11 +2576,12 @@ private struct WorkBuddyCard: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
         }
-        // 悬停气泡：错误 / 连续签到 / 临期积分；卡片上方浮出，不拦截点击
+        // 仅单账号形态由卡片自己画气泡（上方是面板 Header，有空间）；
+        // 多账号形态关闭，改由列表层统一绘制，避免被滚动列表裁剪
         .overlay(alignment: .topTrailing) {
-            if isHoveredCard, let hoverMessage {
+            if showsOwnBubble, isHoveredCard, let hoverMessage {
                 CheckinInfoBubble(message: hoverMessage)
-                    .offset(x: -8, y: -30)
+                    .offset(x: -8, y: -40)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -2527,6 +2637,8 @@ private struct CheckinInfoBubble: View {
 
 private struct QoderCNCard: View {
     let account: KimiAccount
+    /// 单账号形态下由卡片自己画悬停气泡；放进多账号列表时关闭，交给列表层绘制
+    var showsOwnBubble = true
 
     @StateObject private var manager = QoderAccountManager.shared
     @StateObject private var model = KimiCodeBarModel.shared
@@ -2649,11 +2761,11 @@ private struct QoderCNCard: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
         }
-        // 签到状态气泡：卡片上方浮出，zIndex 保证盖住相邻卡片；不拦截点击
+        // 仅单账号形态由卡片自己画气泡；多账号形态关闭，改由列表层统一绘制
         .overlay(alignment: .topTrailing) {
-            if isHoveredCard, let message = checkinError ?? checkinBlocked {
+            if showsOwnBubble, isHoveredCard, let message = checkinError ?? checkinBlocked {
                 CheckinInfoBubble(message: message)
-                    .offset(x: -8, y: -30)
+                    .offset(x: -8, y: -40)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -6477,8 +6589,6 @@ final class KimiCodeBarModel: ObservableObject {
     @Published var accountCheckinDates: [UUID: String] = [:]
     /// 每个账号的签到失败原因（UUID → 错误描述）；签到正常 / 已签到时无记录，面板只在失败时展示
     @Published var accountCheckinErrors: [UUID: String] = [:]
-    /// WorkBuddy 连续签到天数（UUID → streak_days），仅展示服务端返回值
-    @Published var accountWorkBuddyCheckinStreaks: [UUID: Int] = [:]
     /// WorkBuddy 账号切换失败原因（UUID → 错误描述）
     @Published var accountWorkBuddySwitchErrors: [UUID: String] = [:]
     /// WorkBuddy 客户端是否在运行
@@ -6779,7 +6889,6 @@ final class KimiCodeBarModel: ObservableObject {
             accountWorkBuddyCredits = [:]
             accountCheckinDates = [:]
             accountCheckinErrors = [:]
-            accountWorkBuddyCheckinStreaks = [:]
             accountWorkBuddySwitchErrors = [:]
             syncPrimaryCompat()
             return
@@ -6795,7 +6904,6 @@ final class KimiCodeBarModel: ObservableObject {
         accountWorkBuddyCredits = accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
         accountCheckinDates = accountCheckinDates.filter { validIDs.contains($0.key) }
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
-        accountWorkBuddyCheckinStreaks = accountWorkBuddyCheckinStreaks.filter { validIDs.contains($0.key) }
         accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
 
         for account in snapshot.accounts where account.provider != .workbuddy && account.provider != .qoderCN {
@@ -7167,7 +7275,6 @@ final class KimiCodeBarModel: ObservableObject {
         accountWorkBuddyCredits.removeValue(forKey: id)
         accountCheckinDates.removeValue(forKey: id)
         accountCheckinErrors.removeValue(forKey: id)
-        accountWorkBuddyCheckinStreaks.removeValue(forKey: id)
         accountWorkBuddySwitchErrors.removeValue(forKey: id)
         syncPrimaryCompat()
     }
@@ -7553,20 +7660,17 @@ final class KimiCodeBarModel: ObservableObject {
 
                 let result = await WorkBuddyService.shared.checkin(account: account)
                 switch result {
-                case .claimed(let streakDays):
+                case .claimed:
                     KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
                     self.accountCheckinDates[account.id] = today
-                    self.accountWorkBuddyCheckinStreaks[account.id] = streakDays
                     self.accountCheckinErrors.removeValue(forKey: account.id)
-                case .alreadyCheckedIn(let streakDays):
+                case .alreadyCheckedIn:
                     // 服务端确认本轮已签（含手动签到）：同步本地记录，供展示与核对
                     KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
                     self.accountCheckinDates[account.id] = today
-                    self.accountWorkBuddyCheckinStreaks[account.id] = streakDays
                     self.accountCheckinErrors.removeValue(forKey: account.id)
                 case .inactive:
                     // 活动未开放：不算失败，也不写入签到日期
-                    self.accountWorkBuddyCheckinStreaks.removeValue(forKey: account.id)
                     self.accountCheckinErrors.removeValue(forKey: account.id)
                 case .failed(let message):
                     // 签到失败：记录原因，面板卡片显示警示图标；lastCheckinDate 未更新，后续轮次自动重试
