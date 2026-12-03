@@ -2784,8 +2784,10 @@ private struct QoderCNCard: View {
         // 仅单账号形态由卡片自己画气泡；多账号形态关闭，改由列表层统一绘制
         .overlay(alignment: .topTrailing) {
             if showsOwnBubble, isHoveredCard, let message = checkinError ?? checkinBlocked {
+                // 40pt 定高 frame + 底边对齐：无论单行还是双行文案，气泡底边都固定在卡片上方 4pt
                 CheckinInfoBubble(message: message)
-                    .offset(x: -8, y: -40)
+                    .frame(height: 40, alignment: .bottomTrailing)
+                    .offset(x: -8, y: -44)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }

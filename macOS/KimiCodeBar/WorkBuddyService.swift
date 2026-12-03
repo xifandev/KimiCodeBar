@@ -663,10 +663,9 @@ final class WorkBuddyService {
             guard var list = curJson[key] as? [[String: Any]], !list.isEmpty else { continue }
             if let index = list.firstIndex(where: { ($0["uid"] as? String) == cred.uid }) {
                 list[index].merge(accountObj) { _, new in new }
-            } else if let previousUID,
-                      let index = list.firstIndex(where: { ($0["uid"] as? String) == previousUID }) {
-                list[index] = accountObj
             } else {
+                // 目标不在池里时只插入，绝不覆盖其他账号条目——覆盖会让原账号从
+                // WorkBuddy 账号池里被抹掉，客户端 reconcile 也救不回来
                 list.insert(accountObj, at: 0)
             }
             curJson[key] = list
