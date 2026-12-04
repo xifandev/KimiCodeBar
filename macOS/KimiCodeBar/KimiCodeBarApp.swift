@@ -1983,7 +1983,10 @@ private enum AccountHoverMessage {
             if let error = model.accountCheckinErrors[account.id] {
                 messages.append(LanguageManager.tr("签到失败：%@", arguments: [error]))
             }
-            if let credits = model.accountWorkBuddyCredits[account.id], let expiryText = credits.expiringText {
+            // 到期提醒只覆盖最近 7 天内到期的积分，超过 7 天不打扰
+            if let credits = model.accountWorkBuddyCredits[account.id],
+               credits.isExpiringSoon,
+               let expiryText = credits.expiringText {
                 let amount = "\(Int(floor(credits.expiringCredits)))"
                 messages.append(LanguageManager.tr("%1$@ 积分将于 %2$@ 到期", arguments: [amount, expiryText]))
             }
