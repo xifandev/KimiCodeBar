@@ -813,9 +813,13 @@ final class WorkBuddyService {
     @discardableResult
     func openWorkBuddy() async -> Bool {
         guard let url = workBuddyAppURL else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        // 从 Electron 工具启动本应用时，继承的运行模式可能让 WorkBuddy 作为 Node 启动后立刻退出。
+        // Electron 只在变量非空时进入 Node 模式；显式覆盖，避免外部 Node 参数也传给客户端。
+        configuration.environment = ["ELECTRON_RUN_AS_NODE": "", "NODE_OPTIONS": ""]
         do {
-            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            return true
+            let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            return !app.isTerminated
         } catch {
             return false
         }
