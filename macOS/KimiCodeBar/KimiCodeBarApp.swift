@@ -177,6 +177,10 @@ extension ShapeStyle where Self == Color {
 struct KimiLabel: View {
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
+    // 独立刷新轨道的数据也要被菜单栏 label 观察，否则异步结果返回后要等下一轮才刷新。
+    @StateObject private var qoderManager = QoderAccountManager.shared
+    @StateObject private var miniMaxManager = MiniMaxAccountManager.shared
+    @StateObject private var aStudioManager = AStudioAccountManager.shared
 
     var body: some View {
         // WorkBuddy 主账号：sparkle 图标 + 积分数字
@@ -202,8 +206,13 @@ struct KimiLabel: View {
             }
         } else if model.primaryAccount?.provider == .qoderCN {
             if let primary = model.primaryAccount,
-               let credits = QoderAccountManager.shared.credits[primary.id] {
+               let credits = qoderManager.credits[primary.id],
+               qoderManager.errors[primary.id] == nil {
                 Image(nsImage: MenuBarTextRenderer.workBuddyImage(creditsText: credits.remainingText))
+            } else if let primaryID = model.primaryAccountID, qoderManager.errors[primaryID] != nil {
+                Text("--")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
             } else {
                 Text(model.text)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -211,8 +220,13 @@ struct KimiLabel: View {
             }
         } else if model.primaryAccount?.provider == .minimaxCode {
             if let primary = model.primaryAccount,
-               let credits = MiniMaxAccountManager.shared.credits[primary.id] {
+               let credits = miniMaxManager.credits[primary.id],
+               miniMaxManager.errors[primary.id] == nil {
                 Image(nsImage: MenuBarTextRenderer.workBuddyImage(creditsText: credits.remainingText))
+            } else if let primaryID = model.primaryAccountID, miniMaxManager.errors[primaryID] != nil {
+                Text("--")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
             } else {
                 Text(model.text)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -220,8 +234,13 @@ struct KimiLabel: View {
             }
         } else if model.primaryAccount?.provider == .aStudio {
             if let primary = model.primaryAccount,
-               let credits = AStudioAccountManager.shared.credits[primary.id] {
+               let credits = aStudioManager.credits[primary.id],
+               aStudioManager.errors[primary.id] == nil {
                 Image(nsImage: MenuBarTextRenderer.workBuddyImage(creditsText: credits.remainingText))
+            } else if let primaryID = model.primaryAccountID, aStudioManager.errors[primaryID] != nil {
+                Text("--")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
             } else {
                 Text(model.text)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -2050,6 +2069,9 @@ private enum AccountHoverMessage {
             if let blocked = manager.checkinBlocked[account.id] {
                 messages.append(blocked)
             }
+            if let error = manager.errors[account.id] {
+                messages.append(LanguageManager.tr("查询失败：%@", arguments: [error]))
+            }
             // 到期提醒只覆盖最近 7 天内到期的积分，超过 7 天不打扰
             if let credits = manager.credits[account.id],
                credits.isExpiringSoon,
@@ -2066,6 +2088,9 @@ private enum AccountHoverMessage {
             }
             if let blocked = manager.checkinBlocked[account.id] {
                 messages.append(blocked)
+            }
+            if let error = manager.errors[account.id] {
+                messages.append(LanguageManager.tr("查询失败：%@", arguments: [error]))
             }
             if let credits = manager.credits[account.id],
                credits.isExpiringSoon,
@@ -2179,6 +2204,9 @@ private struct ProviderFoldCard: View {
     @Binding var hoveredAccountID: UUID?
 
     @StateObject private var model = KimiCodeBarModel.shared
+    @StateObject private var qoderManager = QoderAccountManager.shared
+    @StateObject private var miniMaxManager = MiniMaxAccountManager.shared
+    @StateObject private var aStudioManager = AStudioAccountManager.shared
     @State private var isHoveredHeader = false
     /// 展开区内容实测高度（菜单栏面板是按内容自适应的窗口，ScrollView 无显式高度会被压成 0）
     @State private var contentHeight: CGFloat = 0
@@ -2186,9 +2214,18 @@ private struct ProviderFoldCard: View {
     private var isOpen: Bool { expandedProvider == provider }
 
     private var unauthorizedCount: Int {
-        accounts.filter {
-            if case .unauthorized = model.accountStates[$0.id] ?? .idle { return true }
-            return false
+        accounts.filter { account in
+            switch account.provider {
+            case .qoderCN:
+                return qoderManager.errors[account.id] != nil
+            case .minimaxCode:
+                return miniMaxManager.errors[account.id] != nil
+            case .aStudio:
+                return aStudioManager.errors[account.id] != nil
+            default:
+                if case .unauthorized = model.accountStates[account.id] ?? .idle { return true }
+                return false
+            }
         }.count
     }
 
@@ -2350,13 +2387,13 @@ private struct ProviderFoldCard: View {
             let total = accounts.reduce(0.0) { $0 + (model.accountWorkBuddyCredits[$1.id]?.remaining ?? 0) }
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .qoderCN:
-            let total = accounts.reduce(0.0) { $0 + (QoderAccountManager.shared.credits[$1.id]?.remaining ?? 0) }
+            let total = accounts.reduce(0.0) { $0 + (qoderManager.credits[$1.id]?.remaining ?? 0) }
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .minimaxCode:
-            let total = accounts.reduce(0.0) { $0 + (MiniMaxAccountManager.shared.credits[$1.id]?.remaining ?? 0) }
+            let total = accounts.reduce(0.0) { $0 + (miniMaxManager.credits[$1.id]?.remaining ?? 0) }
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .aStudio:
-            let total = accounts.reduce(0.0) { $0 + (AStudioAccountManager.shared.credits[$1.id]?.remaining ?? 0) }
+            let total = accounts.reduce(0.0) { $0 + (aStudioManager.credits[$1.id]?.remaining ?? 0) }
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .deepseek:
             let balances = accounts.compactMap { model.accountBalances[$0.id] }
@@ -2788,11 +2825,11 @@ private struct QoderCNCard: View {
 
             // 签到状态标：API 失败橙色三角；服务端无每日活动（资格限制）灰色信息标；
             // 未探测 / 进行中 / 已领不显示；悬停卡片或图标看原因
-            if let checkinError {
+            if checkinError != nil {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.orange)
-            } else if let checkinBlocked {
+            } else if checkinBlocked != nil {
                 Image(systemName: "info.circle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.kimiTextTertiary)
@@ -2941,6 +2978,12 @@ private struct MiniMaxCodeCard: View {
                 Image(systemName: "info.circle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.kimiTextTertiary)
+            } else if let error {
+                // 查询失败但仍保留旧积分：明确标出数据可能已过期
+                Image(systemName: "exclamationmark.arrow.circlepath")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .help(error)
             }
 
             Spacer(minLength: 8)
@@ -3060,6 +3103,12 @@ private struct AStudioCard: View {
                 Image(systemName: "info.circle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.kimiTextTertiary)
+            } else if let error {
+                // 查询失败但仍保留旧积分：明确标出数据可能已过期
+                Image(systemName: "exclamationmark.arrow.circlepath")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .help(error)
             }
 
             Spacer(minLength: 8)

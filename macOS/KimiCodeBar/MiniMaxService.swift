@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import CryptoKit
 import CommonCrypto
+import Darwin
 
 // MARK: - MiniMax Code 积分
 
@@ -23,7 +24,8 @@ struct MiniMaxCredits: Equatable, Sendable {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        let calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         if calendar.isDate(expiryDate, inSameDayAs: Date()) {
             formatter.dateFormat = "HH:mm"
             return LanguageManager.tr("今日 %@", arguments: [formatter.string(from: expiryDate)])
@@ -35,7 +37,7 @@ struct MiniMaxCredits: Equatable, Sendable {
     /// 7 天内到期的积分视为临期（与 WorkBuddy 一致）
     var isExpiringSoon: Bool {
         guard let expiryDate else { return false }
-        return expiryDate.timeIntervalSinceNow <= 7 * 86400
+        return expiryDate > Date() && expiryDate.timeIntervalSinceNow <= 7 * 86400
     }
 }
 
@@ -92,10 +94,17 @@ private final class MiniMaxNoRedirectDelegate: NSObject, URLSessionTaskDelegate 
 final class MiniMaxService {
     static let shared = MiniMaxService()
 
-    /// 国内站 API 源站（直连，绕开 agent.minimax.io 的 307 区域路由——跨源重定向会丢 Authorization 头）
-    private let baseURL = "https://agent.minimax.cn"
-    /// OAuth token 端点（refresh_token grant）
-    private let tokenURL = "https://account.minimax.cn/oauth2/token"
+    /// 按凭据命名空间选择站点，避免 prod/en 的 token 被发到国内站。
+    private func baseURL(for credential: MiniMaxCredential) -> String {
+        credential.authDirectoryPath.contains("/en/") ? "https://agent.minimax.io" : "https://agent.minimax.cn"
+    }
+
+    private func tokenURL(for credential: MiniMaxCredential) -> String {
+        credential.authDirectoryPath.contains("/en/")
+            ? "https://account.minimax.io/oauth2/token"
+            : "https://account.minimax.cn/oauth2/token"
+    }
+
     /// 客户端 ID（与 auth.json 的 clientId 一致）
     private let clientID = "mcode-public"
 
@@ -185,10 +194,20 @@ final class MiniMaxService {
         let url = authFileURL(in: directory)
         guard let data = try? Data(contentsOf: url),
               let file = try? JSONDecoder().decode(AuthFile.self, from: data) else { return nil }
-        // 只认 mcode-public 的 OAuth 记录；同一文件可能有其它 service 的记录
-        guard let entry = file.records.first(where: { key, record in
+        // 只认 mcode-public 的 OAuth 记录；同文件有多条时优先匹配 auth-state 的当前 generation，
+        // 避免 Dictionary 遍历顺序导致读到旧账号。
+        let entries = file.records.filter { key, record in
             key.hasPrefix("com.minimax.mcode.oauth.") && (record.accessToken?.isEmpty == false)
-        }) else { return nil }
+        }
+        guard !entries.isEmpty else { return nil }
+        if let state = readAuthState(in: directory),
+           let generation = (state["generation"] as? NSNumber)?.intValue,
+           let current = entries.first(where: { $0.value.generation == generation }) {
+            return (current.key, current.value)
+        }
+        guard let entry = entries.max(by: { ($0.value.generation ?? -1) < ($1.value.generation ?? -1) }) else {
+            return nil
+        }
         return (entry.key, entry.value)
     }
 
@@ -325,14 +344,15 @@ final class MiniMaxService {
             Self.encodeURIComponent(hasSearchParamsPath) + "_" + "{}" + Self.md5Hex(String(nowMs)) + "ooui"
         )
 
+        let baseURL = baseURL(for: credential)
         var request = URLRequest(url: URL(string: baseURL + hasSearchParamsPath)!)
         request.httpMethod = method
         request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(String(nowSec), forHTTPHeaderField: "x-timestamp")
         request.setValue(signature, forHTTPHeaderField: "x-signature")
         request.setValue(yy, forHTTPHeaderField: "yy")
-        request.setValue("https://agent.minimax.cn", forHTTPHeaderField: "origin")
-        request.setValue("https://agent.minimax.cn/", forHTTPHeaderField: "referer")
+        request.setValue(baseURL, forHTTPHeaderField: "origin")
+        request.setValue(baseURL + "/", forHTTPHeaderField: "referer")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) MiniMaxCode/\(Self.clientVersion) Chrome/124.0 Safari/537.36",
@@ -352,7 +372,7 @@ final class MiniMaxService {
             "biz_id": "3",
             "app_id": "3001",
             "version_code": "22201",
-            "timezone_offset": "28800",
+            "timezone_offset": String(TimeZone.current.secondsFromGMT()),
             "is_desktop": "1",
             "desktop_version": Self.clientVersion,
             "sys_language": "zh",
@@ -435,6 +455,9 @@ final class MiniMaxService {
         if http.statusCode == 401 || http.statusCode == 403 {
             throw MiniMaxError.unauthorized
         }
+        guard (200..<300).contains(http.statusCode) else {
+            throw MiniMaxError.httpStatus(http.statusCode)
+        }
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         return APIResponse(statusCode: http.statusCode, json: json, raw: data)
     }
@@ -442,19 +465,22 @@ final class MiniMaxService {
     /// 校验业务信封：`base_resp.status_code == 0` 才算成功
     private func businessCode(_ json: [String: Any]?) -> (code: Int, message: String) {
         guard let json else { return (-1, LanguageManager.tr("响应解析失败")) }
-        let baseResp = json["base_resp"] as? [String: Any]
-        let code = (baseResp?["status_code"] as? NSNumber)?.intValue ?? 0
-        let message = (baseResp?["status_msg"] as? String) ?? ""
+        guard let baseResp = json["base_resp"] as? [String: Any],
+              let codeNumber = baseResp["status_code"] as? NSNumber else {
+            return (-1, LanguageManager.tr("响应解析失败"))
+        }
+        let code = codeNumber.intValue
+        let message = (baseResp["status_msg"] as? String) ?? ""
         return (code, message)
     }
 
     // MARK: - 签到
 
-    /// 签到面板状态
+    /// 签到面板状态：必须区分「没有今日条目」与「今日状态未知」。
     private struct SigninStatus {
+        let hasToday: Bool
         let todayClaimed: Bool
         let todayClaimable: Bool
-        let dayNo: Int?
         let accountName: String?
     }
 
@@ -471,6 +497,7 @@ final class MiniMaxService {
         // 1022100011 = 登录态失效
         if code == 1022100011 { throw MiniMaxError.unauthorized }
         guard code == 0 else {
+            if code == -1 { throw MiniMaxError.invalidResponse }
             throw MiniMaxError.serverError(message.isEmpty ? "code \(code)" : message)
         }
         guard let data = response.json?["data"] as? [String: Any],
@@ -479,123 +506,110 @@ final class MiniMaxService {
         }
         // 「今日已领」判据是 is_today && status == 3；不能用「没有可领项」反推
         // （与 Qoder「领取成功后列表仍非空」同型教训）
-        let today = days.first { ($0["is_today"] as? Bool) == true }
-        let status = (today?["status"] as? NSNumber)?.intValue ?? 0
-        let accountName = (response.json?["data"] as? [String: Any])?["user_name"] as? String
+        guard let today = days.first(where: { ($0["is_today"] as? Bool) == true }) else {
+            return SigninStatus(
+                hasToday: false,
+                todayClaimed: false,
+                todayClaimable: false,
+                accountName: data["user_name"] as? String
+            )
+        }
+        guard let status = (today["status"] as? NSNumber)?.intValue else {
+            throw MiniMaxError.invalidResponse
+        }
         return SigninStatus(
+            hasToday: true,
             todayClaimed: status == 3,
             todayClaimable: status == 2,
-            dayNo: (today?["day_no"] as? NSNumber)?.intValue,
-            accountName: accountName
+            accountName: data["user_name"] as? String
         )
     }
 
     /// 时区标识（query 参数且必填；放 header 无效，不带报 invalid timezone_id）
     private static let timezoneID = TimeZone.current.identifier
 
-    /// 每日签到（幂等）。先查官方签到状态：今日已签或活动关闭时不再调用领取接口。
-    func checkin(credential: MiniMaxCredential) async -> MiniMaxCheckinOutcome {
-        var cred = credential
+    /// 每日签到（幂等）。token 过期只允许续期后重放一次，未知领取结果绝不按已领处理。
+    func checkin(credential: MiniMaxCredential, accountID: UUID? = nil) async -> MiniMaxCheckinOutcome {
         do {
-            let status = try await fetchSigninStatus(credential: cred)
-            if status.todayClaimed { return .alreadyCheckedIn }
-
-            let response = try await perform(
-                path: "/minimax-cloud/api/v1/signin/claim",
-                method: "POST",
-                body: "{}",
-                credential: cred,
-                query: ["timezone_id": Self.timezoneID]
-            )
-            let (code, message) = businessCode(response.json)
-            if code == 1022100011 { return .failed(LanguageManager.tr("登录失效，请重新读取本机账号")) }
-            guard code == 0 else {
-                return .failed(message.isEmpty ? "code \(code)" : message)
-            }
-            guard let data = response.json?["data"] as? [String: Any] else {
-                return .failed(LanguageManager.tr("响应解析失败"))
-            }
-            let claimResult = (data["claim_result"] as? NSNumber)?.intValue ?? 0
-            // points 是该日总额；bonus_points 是其中的额外部分，不得相加（相加会虚高一倍）
-            let points = (data["points"] as? NSNumber)?.intValue ?? 0
-            switch claimResult {
-            case 1: return .claimed(points)
-            case 2: return .alreadyCheckedIn
-            default:
-                return points > 0 ? .claimed(points) : .failed(LanguageManager.tr("领取结果未确认"))
-            }
+            return try await performCheckin(credential: credential)
         } catch MiniMaxError.unauthorized {
-            // token 过期：尝试续期后重放一次
-            if let refreshed = await refreshCredential(cred) {
-                cred = refreshed
-                return await checkinOnce(credential: cred)
+            guard let refreshed = await refreshCredential(credential, accountID: accountID) else {
+                return .failed(LanguageManager.tr("登录失效，请重新读取本机账号"))
             }
-            return .failed(LanguageManager.tr("登录失效，请重新读取本机账号"))
-        } catch MiniMaxError.signatureRejected {
-            return .failed(LanguageManager.tr("签名校验失败（客户端可能已改版）"))
-        } catch MiniMaxError.invalidTimezone {
-            return .failed(LanguageManager.tr("时区参数被服务端拒绝"))
-        } catch let error as MiniMaxError {
-            return .failed(error.localizedDescription)
+            do {
+                return try await performCheckin(credential: refreshed)
+            } catch {
+                return checkinFailure(error)
+            }
         } catch {
-            return .failed(LanguageManager.tr("网络错误：%@", arguments: [error.localizedDescription]))
+            return checkinFailure(error)
         }
     }
 
-    /// 续期后重放的领取（不再递归，避免无限循环）
-    private func checkinOnce(credential: MiniMaxCredential) async -> MiniMaxCheckinOutcome {
-        do {
-            let status = try await fetchSigninStatus(credential: credential)
-            if status.todayClaimed { return .alreadyCheckedIn }
-            let response = try await perform(
-                path: "/minimax-cloud/api/v1/signin/claim",
-                method: "POST",
-                body: "{}",
-                credential: credential,
-                query: ["timezone_id": Self.timezoneID]
-            )
-            let (code, message) = businessCode(response.json)
-            guard code == 0 else {
-                return .failed(message.isEmpty ? "code \(code)" : message)
-            }
-            let data = response.json?["data"] as? [String: Any]
-            let claimResult = (data?["claim_result"] as? NSNumber)?.intValue ?? 0
-            let points = (data?["points"] as? NSNumber)?.intValue ?? 0
-            if claimResult == 2 { return .alreadyCheckedIn }
-            return points > 0 ? .claimed(points) : .alreadyCheckedIn
-        } catch {
+    private func performCheckin(credential: MiniMaxCredential) async throws -> MiniMaxCheckinOutcome {
+        let status = try await fetchSigninStatus(credential: credential)
+        if status.todayClaimed { return .alreadyCheckedIn }
+        // 今日条目缺失或状态不是可领取：只标记无资格，绝不调用 claim。
+        guard status.hasToday, status.todayClaimable else { return .inactive }
+
+        let response = try await perform(
+            path: "/minimax-cloud/api/v1/signin/claim",
+            method: "POST",
+            body: "{}",
+            credential: credential,
+            query: ["timezone_id": Self.timezoneID]
+        )
+        let (code, message) = businessCode(response.json)
+        if code == 1022100011 { throw MiniMaxError.unauthorized }
+        guard code == 0 else {
+            if code == -1 { throw MiniMaxError.invalidResponse }
+            throw MiniMaxError.serverError(message.isEmpty ? "code \(code)" : message)
+        }
+        guard let data = response.json?["data"] as? [String: Any],
+              let claimResult = (data["claim_result"] as? NSNumber)?.intValue else {
+            throw MiniMaxError.invalidResponse
+        }
+        // points 是该日总额；bonus_points 是其中的额外部分，不得相加（相加会虚高一倍）
+        let points = (data["points"] as? NSNumber)?.intValue ?? 0
+        switch claimResult {
+        case 1: return .claimed(points)
+        case 2: return .alreadyCheckedIn
+        default: throw MiniMaxError.invalidResponse
+        }
+    }
+
+    private func checkinFailure(_ error: Error) -> MiniMaxCheckinOutcome {
+        if let error = error as? MiniMaxError {
             return .failed(error.localizedDescription)
         }
+        return .failed(LanguageManager.tr("网络错误：%@", arguments: [error.localizedDescription]))
     }
 
     // MARK: - 查积分
 
     /// 查询指定账号的剩余积分 + 套餐名 + 最近到期信息。
-    func fetchCredits(credential: MiniMaxCredential) async -> MiniMaxFetchOutcome {
+    /// 响应结构异常必须失败，绝不能把字段缺失静默显示成 0。
+    func fetchCredits(credential: MiniMaxCredential, accountID: UUID? = nil) async -> MiniMaxFetchOutcome {
         var cred = credential
-        if isTokenExpiringSoon(cred) {
-            if let refreshed = await refreshCredential(cred) { cred = refreshed }
+        if isTokenExpiringSoon(cred),
+           let refreshed = await refreshCredential(cred, accountID: accountID) {
+            cred = refreshed
         }
         do {
-            let response = try await perform(
-                path: "/minimax-cloud/api/v1/credit/details",
-                method: "GET",
-                credential: cred
-            )
-            let (code, message) = businessCode(response.json)
-            if code == 1022100011 { return .unauthorized }
-            guard code == 0 else {
-                return .failed(message.isEmpty ? "code \(code)" : message)
-            }
-            guard let json = response.json else {
-                return .failed(LanguageManager.tr("响应解析失败"))
-            }
-            return .success(parseCredits(json))
+            return .success(try await requestCredits(credential: cred))
         } catch MiniMaxError.unauthorized {
-            if let refreshed = await refreshCredential(cred) {
-                return await fetchCreditsOnce(credential: refreshed)
+            guard let refreshed = await refreshCredential(cred, accountID: accountID) else {
+                return .unauthorized
             }
-            return .unauthorized
+            do {
+                return .success(try await requestCredits(credential: refreshed))
+            } catch MiniMaxError.unauthorized {
+                return .unauthorized
+            } catch let error as MiniMaxError {
+                return .failed(error.localizedDescription)
+            } catch {
+                return .failed(LanguageManager.tr("网络错误：%@", arguments: [error.localizedDescription]))
+            }
         } catch let error as MiniMaxError {
             return .failed(error.localizedDescription)
         } catch {
@@ -603,88 +617,78 @@ final class MiniMaxService {
         }
     }
 
-    private func fetchCreditsOnce(credential: MiniMaxCredential) async -> MiniMaxFetchOutcome {
-        do {
-            let response = try await perform(
-                path: "/minimax-cloud/api/v1/credit/details",
-                method: "GET",
-                credential: credential
-            )
-            let (code, _) = businessCode(response.json)
-            guard code == 0, let json = response.json else {
-                return .unauthorized
-            }
-            return .success(parseCredits(json))
-        } catch {
-            return .unauthorized
+    private func requestCredits(credential: MiniMaxCredential) async throws -> MiniMaxCredits {
+        let response = try await perform(
+            path: "/minimax-cloud/api/v1/credit/details",
+            method: "GET",
+            credential: credential
+        )
+        let (code, message) = businessCode(response.json)
+        if code == 1022100011 { throw MiniMaxError.unauthorized }
+        guard code == 0 else {
+            if code == -1 { throw MiniMaxError.invalidResponse }
+            throw MiniMaxError.serverError(message.isEmpty ? "code \(code)" : message)
         }
+        guard let json = response.json else { throw MiniMaxError.invalidResponse }
+        return try parseCredits(json)
     }
 
     /// 解析积分详情（实测结构，2026-12 校验）：
-    /// ```
-    /// { "base_resp": { "status_code": 0 },
-    ///   "details": [ { "credit_type": 2, "granted_amount": "400.00",
-    ///                  "remaining_amount": "396.16", "consumed_amount": "3.84",
-    ///                  "granted_at_ms": 1796540020121, "expire_at_ms": 1799078400000 } ],
-    ///   "total_count": 1 }
-    /// ```
-    /// ⚠️ 与 signin/status 不同：**details 直接在顶层，没有 `data` 包装**。
-    /// 这里两种结构都兼容，避免服务端改版时整体失效。
-    /// - 余额 = 各条明细 remaining_amount 之和（**字符串**数值，签到奖励入此桶）
-    /// - 到期时间 = 最近一条未过期明细的 expire_at_ms（**毫秒**时间戳，30 天滚动窗口）
-    private func parseCredits(_ json: [String: Any]) -> MiniMaxCredits {
-        // 兼容顶层直出与 data 包装两种结构
+    /// details 既可能直接在顶层，也可能包在 data 中；两种结构都接受，但字段缺失必须失败。
+    /// - 余额 = 各条明细 remaining_amount 之和（字符串数值）
+    /// - 临期数量 = 最近同一到期时间的所有明细之和，不再只取第一条
+    private func parseCredits(_ json: [String: Any]) throws -> MiniMaxCredits {
         let data = (json["data"] as? [String: Any]) ?? json
-
         let details = (data["details"] as? [[String: Any]])
             ?? (data["items"] as? [[String: Any]])
-            ?? []
 
-        var remaining: Double = 0
-        var expiryDate: Date?
-        var expiringCredits: Double = 0
-
-        for item in details {
-            let itemRemaining = numericValue(item, keys: [
-                "remaining_amount", "remainingAmount", "remain_amount",
-                "remaining", "available", "balance",
-            ]) ?? 0
-            remaining += itemRemaining
-
-            guard itemRemaining > 0 else { continue }
-            guard let expiry = parseDate(
-                item["expire_at_ms"] ?? item["expireAtMs"]
-                    ?? item["expire_time"] ?? item["expireTime"] ?? item["expire_at"]
-                    ?? item["expireAt"] ?? item["valid_until"] ?? item["validUntil"]
-            ), expiry > Date() else { continue }
-            if expiryDate == nil || expiry < expiryDate! {
-                expiryDate = expiry
-                expiringCredits = itemRemaining
-            }
+        struct Detail {
+            let remaining: Double
+            let expiry: Date?
         }
 
-        // 明细为空时退到顶层汇总字段
-        if details.isEmpty {
-            remaining = numericValue(data, keys: [
+        var parsed: [Detail] = []
+        if let details {
+            for item in details {
+                guard let remaining = numericValue(item, keys: [
+                    "remaining_amount", "remainingAmount", "remain_amount",
+                    "remaining", "available", "balance",
+                ]), remaining.isFinite, remaining >= 0 else {
+                    throw MiniMaxError.invalidResponse
+                }
+                let expiry = parseDate(
+                    item["expire_at_ms"] ?? item["expireAtMs"]
+                        ?? item["expire_time"] ?? item["expireTime"] ?? item["expire_at"]
+                        ?? item["expireAt"] ?? item["valid_until"] ?? item["validUntil"]
+                )
+                parsed.append(Detail(remaining: remaining, expiry: expiry))
+            }
+        } else {
+            guard let summary = numericValue(data, keys: [
                 "balance", "total_balance", "totalBalance", "remaining",
                 "available", "points", "credit", "credits", "amount",
-            ]) ?? 0
-            if let expiry = parseDate(
+            ]), summary.isFinite, summary >= 0 else {
+                throw MiniMaxError.invalidResponse
+            }
+            let expiry = parseDate(
                 data["expire_at_ms"] ?? data["expireAtMs"]
                     ?? data["expire_time"] ?? data["expireTime"] ?? data["expire_at"]
                     ?? data["expireAt"] ?? data["valid_until"] ?? data["validUntil"]
-            ), expiry > Date() {
-                expiryDate = expiry
-                expiringCredits = remaining
-            }
+            )
+            parsed = [Detail(remaining: summary, expiry: expiry)]
         }
 
+        let now = Date()
+        let expiryDate = parsed.compactMap(\.expiry).filter { $0 > now }.min()
+        let expiringCredits = parsed.reduce(0.0) { total, item in
+            item.expiry == expiryDate ? total + item.remaining : total
+        }
         let tier = (data["plan_name"] as? String)
             ?? (data["planName"] as? String)
             ?? (data["tier"] as? String)
             ?? ""
         return MiniMaxCredits(
-            remaining: remaining,
+            remaining: parsed.reduce(0) { $0 + $1.remaining },
             tier: simplifyTier(tier),
             expiringCredits: expiringCredits,
             expiryDate: expiryDate
@@ -712,46 +716,66 @@ final class MiniMaxService {
     private let refreshLock = NSLock()
     private var refreshTasks: [String: Task<MiniMaxCredential?, Never>] = [:]
 
-    /// 同一账号同一时刻只允许一个刷新请求；后续调用等待同一个任务，
-    /// 避免 refresh token 被重复轮换（服务端每次刷新都换发新 token，旧值立即作废）。
-    private func refreshCredential(_ credential: MiniMaxCredential) async -> MiniMaxCredential? {
-        refreshLock.lock()
-        if let existing = refreshTasks[credential.accountKey] {
-            refreshLock.unlock()
-            return await existing.value
+    /// 同一账号同一时刻只允许一个刷新请求；续期结果先落回 Bar 账号池，防止
+    /// 客户端文件同步失败时把服务端刚轮换出的 refresh token 丢掉。
+    private func refreshCredential(_ credential: MiniMaxCredential, accountID: UUID? = nil) async -> MiniMaxCredential? {
+        let (task, isExisting) = refreshLock.withLock { () -> (Task<MiniMaxCredential?, Never>, Bool) in
+            if let existing = refreshTasks[credential.accountKey] { return (existing, true) }
+            let task = Task { await self.performRefresh(credential) }
+            refreshTasks[credential.accountKey] = task
+            return (task, false)
         }
-        let task = Task { await self.performRefresh(credential) }
-        refreshTasks[credential.accountKey] = task
-        refreshLock.unlock()
 
         let refreshed = await task.value
-        refreshLock.lock()
-        if refreshTasks[credential.accountKey] == task {
-            refreshTasks.removeValue(forKey: credential.accountKey)
+        if !isExisting {
+            refreshLock.withLock {
+                if refreshTasks[credential.accountKey] == task {
+                    refreshTasks.removeValue(forKey: credential.accountKey)
+                }
+            }
         }
-        refreshLock.unlock()
+        persistRefreshedCredential(refreshed, accountID: accountID)
         return refreshed
     }
 
-    /// 官方 refresh_token grant（不需要 PKCE）。成功后必须原子写回 auth.json 与 auth-state.json：
-    /// refresh token 是轮换制，只调 refresh 不写回会让客户端自登出。
+    private func persistRefreshedCredential(_ credential: MiniMaxCredential?, accountID: UUID?) {
+        guard let credential, let accountID,
+              let current = KimiAccountStore.shared.freshAccount(id: accountID),
+              current.provider == .minimaxCode,
+              current.accountIdentifier == credential.accountKey else { return }
+        var stored = credential
+        stored.lastCheckinDate = current.miniMaxCredential?.lastCheckinDate
+        KimiAccountStore.shared.updateMiniMaxCredential(id: accountID, credential: stored)
+    }
+
+    /// 遵循客户端 @mavis/oauth-core 的 auth.lock + refresh 事务：
+    /// 先重读并确认账号仍是客户端当前登录，再发起刷新；成功先交给 Bar 保存，
+    /// 客户端写回失败只影响客户端登录态，不丢服务端已轮换的新 token。
     private func performRefresh(_ credential: MiniMaxCredential) async -> MiniMaxCredential? {
         guard !credential.refreshToken.isEmpty else { return nil }
-
-        // 写回前先重读磁盘：客户端自己刷新过的话直接用磁盘上的新 token，绝不重复消费 refresh token
         let directory = URL(fileURLWithPath: credential.authDirectoryPath, isDirectory: true)
-        if let latest = readAuthFile(in: directory),
-           latest.key == credential.accountKey,
-           let diskToken = latest.record.accessToken,
-           diskToken != credential.accessToken,
-           let diskRefresh = latest.record.refreshToken,
-           let expires = latest.record.expiresAtMs,
-           expires / 1000 - Date().timeIntervalSince1970 > 600 {
-            return MiniMaxCredential(
+        let lock = MiniMaxAuthLock(directory: directory)
+        guard await lock.acquire() else { return nil }
+        defer { lock.release() }
+
+        guard let latest = readAuthRecord(accountKey: credential.accountKey, in: directory) else {
+            // 客户端已删除该账号记录：只维护 Bar 自己的凭证，绝不碰其它账号。
+            return await requestTokenRefresh(credential: credential)
+        }
+        let sameLogin = credential.loginEpoch == nil || latest.record.loginEpoch == credential.loginEpoch
+        // 同一次登录只要磁盘 token 已变化，就以磁盘最新 refresh token 为基准；
+        // 即使 access token 已临近过期，也绝不能再消费 Bar 里保存的旧轮换值。
+        let baseCredential: MiniMaxCredential
+        if sameLogin,
+           let diskAccess = latest.record.accessToken,
+           diskAccess != credential.accessToken,
+           let diskRefresh = latest.record.refreshToken {
+            let diskExpires = latest.record.expiresAtMs ?? 0
+            baseCredential = MiniMaxCredential(
                 accountKey: credential.accountKey,
-                accessToken: diskToken,
+                accessToken: diskAccess,
                 refreshToken: diskRefresh,
-                expiresAtMs: expires,
+                expiresAtMs: diskExpires,
                 generation: latest.record.generation ?? credential.generation,
                 loginEpoch: latest.record.loginEpoch,
                 clientID: latest.record.clientId ?? credential.clientID,
@@ -760,22 +784,121 @@ final class MiniMaxService {
                 authDirectoryPath: credential.authDirectoryPath,
                 lastCheckinDate: credential.lastCheckinDate
             )
+            if diskExpires / 1000 - Date().timeIntervalSince1970 > 600 {
+                return baseCredential
+            }
+        } else {
+            baseCredential = credential
         }
 
-        var request = URLRequest(url: URL(string: tokenURL)!)
+        guard sameLogin,
+              let state = readAuthState(in: directory),
+              canWriteClientState(state, credential: baseCredential, record: latest.record) else {
+            // 已切到其它账号或状态不完整：Bar 独立续期，不改客户端共享状态。
+            return await requestTokenRefresh(credential: baseCredential)
+        }
+        return await refreshActiveClientCredential(
+            credential: baseCredential,
+            record: latest.record,
+            state: state,
+            directory: directory
+        )
+    }
+
+    private func readAuthRecord(accountKey: String, in directory: URL) -> (key: String, record: AuthFile.Record)? {
+        let url = authFileURL(in: directory)
+        guard let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder().decode(AuthFile.self, from: data),
+              let record = file.records[accountKey] else { return nil }
+        return (accountKey, record)
+    }
+
+    private func readAuthState(in directory: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: authStateFileURL(in: directory)),
+              let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return state
+    }
+
+    /// 只有状态、record 和托管凭证同属一次登录，才允许写客户端文件。
+    private func canWriteClientState(
+        _ state: [String: Any],
+        credential: MiniMaxCredential,
+        record: AuthFile.Record
+    ) -> Bool {
+        guard let status = state["status"] as? String,
+              ["authenticated", "expired", "error"].contains(status),
+              let generation = (state["generation"] as? NSNumber)?.intValue,
+              generation == (record.generation ?? credential.generation),
+              (state["clientId"] as? String) == credential.clientID else { return false }
+        return credential.loginEpoch == nil || record.loginEpoch == credential.loginEpoch
+    }
+
+    /// 当前客户端登录账号的官方刷新事务。任何一步失败都保留恢复现场；
+    /// 无论客户端提交是否成功，新 token 都会返回给 Bar 账号池。
+    private func refreshActiveClientCredential(
+        credential: MiniMaxCredential,
+        record: AuthFile.Record,
+        state: [String: Any],
+        directory: URL
+    ) async -> MiniMaxCredential? {
+        let stateURL = authStateFileURL(in: directory)
+        let transactionID = UUID().uuidString.lowercased()
+        let newGeneration = (record.generation ?? credential.generation) + 1
+        var pendingState = state
+        pendingState["status"] = "refreshing"
+        pendingState["generation"] = newGeneration
+        pendingState["refresh"] = [
+            "id": transactionID,
+            "owner": [
+                "pid": Int(ProcessInfo.processInfo.processIdentifier),
+                "startedAtMs": Int64(Date().timeIntervalSince1970 * 1000),
+            ],
+        ]
+        guard writeJSON(pendingState, to: stateURL) else { return nil }
+
+        guard var refreshed = await requestTokenRefresh(credential: credential) else {
+            _ = writeJSON(state, to: stateURL)
+            return nil
+        }
+        refreshed.generation = newGeneration
+
+        // 恢复日志必须先落盘；不能落日志就不改 auth.json，只把新 token 交给 Bar。
+        guard writeRefreshJournal(credential: refreshed, transactionID: transactionID, in: directory) else {
+            _ = writeJSON(state, to: stateURL)
+            return refreshed
+        }
+        guard writeAuthRecord(credential: refreshed, in: directory) else {
+            return refreshed
+        }
+
+        var committedState = state
+        committedState["status"] = "authenticated"
+        committedState["generation"] = refreshed.generation
+        committedState["expiresAtMs"] = refreshed.expiresAtMs
+        committedState.removeValue(forKey: "refresh")
+        guard writeJSON(committedState, to: stateURL) else { return refreshed }
+        try? FileManager.default.removeItem(at: refreshJournalURL(in: directory))
+        return refreshed
+    }
+
+    private func requestTokenRefresh(credential: MiniMaxCredential) async -> MiniMaxCredential? {
+        var request = URLRequest(url: URL(string: tokenURL(for: credential))!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let scope = credential.scopes?.joined(separator: " ") ?? "agent.default"
         let audience = credential.audience ?? "agent-backend"
-        let form = [
-            "grant_type=refresh_token",
-            "refresh_token=\(credential.refreshToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? credential.refreshToken)",
-            "client_id=\(credential.clientID)",
-            "scope=\(scope.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? scope)",
-            "audience=\(audience.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? audience)",
-        ].joined(separator: "&")
-        request.httpBody = form.data(using: .utf8)
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "grant_type", value: "refresh_token"),
+            URLQueryItem(name: "refresh_token", value: credential.refreshToken),
+            URLQueryItem(name: "client_id", value: credential.clientID),
+            URLQueryItem(name: "scope", value: scope),
+            URLQueryItem(name: "audience", value: audience),
+        ]
+        request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
 
         guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse,
@@ -786,90 +909,92 @@ final class MiniMaxService {
         }
         let refreshToken = (json["refresh_token"] as? String) ?? credential.refreshToken
         let expiresIn = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3600
-        let expiresAtMs = Date().timeIntervalSince1970 * 1000 + expiresIn * 1000
+        guard expiresIn.isFinite, expiresIn > 0 else { return nil }
 
         var refreshed = credential
         refreshed.accessToken = accessToken
         refreshed.refreshToken = refreshToken
-        refreshed.expiresAtMs = expiresAtMs
+        refreshed.expiresAtMs = Date().timeIntervalSince1970 * 1000 + expiresIn * 1000
         refreshed.generation = credential.generation + 1
-
-        // 写回磁盘：失败则不返回新凭证，避免内存与磁盘分叉导致客户端自登出
-        guard writeBack(credential: refreshed, in: directory) else { return nil }
         return refreshed
     }
 
-    /// 原子写回 auth.json + auth-state.json（generation 必须两边一致，否则客户端判定凭据不可用）
-    private func writeBack(credential: MiniMaxCredential, in directory: URL) -> Bool {
-        let authURL = authFileURL(in: directory)
-        let stateURL = authStateFileURL(in: directory)
-        guard let data = try? Data(contentsOf: authURL),
+    private func refreshJournalURL(in directory: URL) -> URL {
+        directory.appendingPathComponent("refresh/auth.json")
+    }
+
+    private func writeRefreshJournal(credential: MiniMaxCredential, transactionID: String, in directory: URL) -> Bool {
+        guard let data = try? Data(contentsOf: authFileURL(in: directory)),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let records = object["records"] as? [String: Any],
+              var record = records[credential.accountKey] as? [String: Any] else {
+            return false
+        }
+        record["accessToken"] = credential.accessToken
+        record["refreshToken"] = credential.refreshToken
+        record["expiresAtMs"] = credential.expiresAtMs
+        record["generation"] = credential.generation
+
+        let service = credential.accountKey.components(separatedBy: "\0").first ?? credential.accountKey
+        let journalKey = "\(service)\0\(transactionID)"
+        let journal: [String: Any] = [
+            "schemaVersion": 1,
+            "records": [journalKey: record],
+        ]
+        let url = refreshJournalURL(in: directory)
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        } catch {
+            return false
+        }
+        return writeJSON(journal, to: url)
+    }
+
+    private func writeAuthRecord(credential: MiniMaxCredential, in directory: URL) -> Bool {
+        let url = authFileURL(in: directory)
+        guard let data = try? Data(contentsOf: url),
               var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               var records = object["records"] as? [String: Any],
               var record = records[credential.accountKey] as? [String: Any] else {
             return false
         }
-
         record["accessToken"] = credential.accessToken
         record["refreshToken"] = credential.refreshToken
         record["expiresAtMs"] = credential.expiresAtMs
         record["generation"] = credential.generation
         records[credential.accountKey] = record
         object["records"] = records
-
-        guard let newData = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
-            return false
-        }
-        // 备份后再原子替换
-        backupAuthFile(authURL)
-        do {
-            try newData.write(to: authURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authURL.path)
-        } catch {
-            return false
-        }
-
-        // auth-state.json 的 generation 必须与 credential 一致
-        if let stateData = try? Data(contentsOf: stateURL),
-           var state = try? JSONSerialization.jsonObject(with: stateData) as? [String: Any] {
-            state["generation"] = credential.generation
-            state["expiresAtMs"] = credential.expiresAtMs
-            state.removeValue(forKey: "refresh")
-            if let newState = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
-                try? newState.write(to: stateURL, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
-            }
-        }
-        return true
+        return writeJSON(object, to: url)
     }
 
-    /// 备份凭据文件：目录 0700、文件 0600，仅保留最近 10 份
-    private func backupAuthFile(_ url: URL) {
-        let fileManager = FileManager.default
-        let backupDir = url.deletingLastPathComponent()
-            .appendingPathComponent("kimi-code-bar-backups", isDirectory: true)
-        try? fileManager.createDirectory(
-            at: backupDir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        let ts = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let backupURL = backupDir.appendingPathComponent("auth.\(ts).json")
-        try? fileManager.copyItem(at: url, to: backupURL)
-        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
-
-        guard let backups = try? fileManager.contentsOfDirectory(
-            at: backupDir,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ).filter({ $0.lastPathComponent.hasPrefix("auth.") && $0.pathExtension == "json" }) else { return }
-        let sorted = (try? backups.sorted {
-            let lhs = try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
-            let rhs = try $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
-            return lhs > rhs
-        }) ?? []
-        for old in sorted.dropFirst(10) {
-            try? fileManager.removeItem(at: old)
+    /// 原子写私有 JSON。客户端 OAuth 目录使用与官方一致的 0600。
+    private func writeJSON(_ object: [String: Any], to url: URL) -> Bool {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+            return false
+        }
+        do {
+            let directory = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).tmp.\(ProcessInfo.processInfo.processIdentifier)")
+            try data.write(to: temporary, options: .atomic)
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+            } else {
+                try FileManager.default.moveItem(at: temporary, to: url)
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -924,12 +1049,109 @@ final class MiniMaxService {
     }
 }
 
+/// 与 MiniMax 客户端 @mavis/oauth-core 兼容的跨进程锁。
+/// 官方使用 proper-lockfile：先确保 auth.lock 存在，再以原子创建 auth.lock.lock 目录表示持锁。
+/// 这里复刻同一锁协议，而不是另起 flock，保证 Bar 与客户端互斥。
+private final class MiniMaxAuthLock {
+    private let lockFileURL: URL
+    private let lockDirectoryURL: URL
+    private let ownershipLock = NSLock()
+    private var heartbeatTask: Task<Void, Never>?
+    private var lastTouchedDate: Date?
+
+    init(directory: URL) {
+        lockFileURL = directory.appendingPathComponent("auth.lock")
+        lockDirectoryURL = directory.appendingPathComponent("auth.lock.lock", isDirectory: true)
+    }
+
+    func acquire() async -> Bool {
+        guard ensureLockFile() else { return false }
+        for attempt in 0..<240 {
+            do {
+                try FileManager.default.createDirectory(
+                    at: lockDirectoryURL,
+                    withIntermediateDirectories: false
+                )
+                touch()
+                startHeartbeat()
+                return true
+            } catch {
+                // proper-lockfile 默认 stale=30s；锁目录的 mtime 会被持锁方持续刷新。
+                if let date = try? lockDirectoryURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                   Date().timeIntervalSince(date) > 30 {
+                    try? FileManager.default.removeItem(at: lockDirectoryURL)
+                    continue
+                }
+                let delay = min(0.025 * pow(1.15, Double(attempt)), 0.25)
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                } catch {
+                    return false
+                }
+            }
+        }
+        return false
+    }
+
+    func release() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        let expectedDate = ownershipLock.withLock { lastTouchedDate }
+        let currentDate = try? lockDirectoryURL.resourceValues(
+            forKeys: [.contentModificationDateKey]
+        ).contentModificationDate
+        // mtime 被其它持锁方改过说明本锁已失效，不能再删对方的新锁目录。
+        guard expectedDate != nil, currentDate == expectedDate else { return }
+        try? FileManager.default.removeItem(at: lockDirectoryURL)
+    }
+
+    /// 与 proper-lockfile 一样每 stale/2 刷新锁目录 mtime，防止长网络请求被误判陈旧。
+    private func startHeartbeat() {
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 10_000_000_000)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                self?.touch()
+            }
+        }
+    }
+
+    private func touch() {
+        let date = Date()
+        try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: lockDirectoryURL.path)
+        let actualDate = try? lockDirectoryURL.resourceValues(
+            forKeys: [.contentModificationDateKey]
+        ).contentModificationDate
+        ownershipLock.withLock { lastTouchedDate = actualDate ?? date }
+    }
+
+    private func ensureLockFile() -> Bool {
+        let fd = open(
+            lockFileURL.path,
+            O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK,
+            0o600
+        )
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == getuid() else { return false }
+        return fchmod(fd, 0o600) == 0
+    }
+}
+
 private enum MiniMaxError: LocalizedError {
     case notSignedIn
     case unauthorized
     case invalidResponse
     case signatureRejected
     case invalidTimezone
+    case httpStatus(Int)
     case serverError(String)
 
     var errorDescription: String? {
@@ -944,6 +1166,8 @@ private enum MiniMaxError: LocalizedError {
             return LanguageManager.tr("签名校验失败（客户端可能已改版）")
         case .invalidTimezone:
             return LanguageManager.tr("时区参数被服务端拒绝")
+        case .httpStatus(let code):
+            return LanguageManager.tr("MiniMax Code 接口返回 HTTP %@", arguments: [String(code)])
         case .serverError(let message):
             return LanguageManager.tr("MiniMax Code 接口返回错误：%@", arguments: [message])
         }
@@ -961,6 +1185,8 @@ final class MiniMaxAccountManager: ObservableObject {
     @Published private(set) var credits: [UUID: MiniMaxCredits] = [:]
     @Published private(set) var loadingIDs: Set<UUID> = []
     @Published private(set) var errors: [UUID: String] = [:]
+    /// 已明确失效的登录态；查询失败不会清除，只有下次成功才恢复
+    @Published private(set) var unauthorizedIDs: Set<UUID> = []
     @Published private(set) var checkinErrors: [UUID: String] = [:]
     /// 服务端未下发签到资格（活动关闭等）：探测确认后才记录，供卡片灰色信息标展示
     @Published private(set) var checkinBlocked: [UUID: String] = [:]
@@ -976,6 +1202,7 @@ final class MiniMaxAccountManager: ObservableObject {
         let ids = Set(accounts.map(\.id))
         credits = credits.filter { ids.contains($0.key) }
         errors = errors.filter { ids.contains($0.key) }
+        unauthorizedIDs = unauthorizedIDs.filter { ids.contains($0) }
         checkinErrors = checkinErrors.filter { ids.contains($0.key) }
         checkinBlocked = checkinBlocked.filter { ids.contains($0.key) }
         guard !accounts.isEmpty else { return }
@@ -994,14 +1221,16 @@ final class MiniMaxAccountManager: ObservableObject {
                     loadingIDs.remove(account.id)
                     continue
                 }
-                let outcome = await MiniMaxService.shared.fetchCredits(credential: credential)
+                let outcome = await MiniMaxService.shared.fetchCredits(credential: credential, accountID: account.id)
                 switch outcome {
                 case .success(let value):
                     credits[account.id] = value
                     succeededIDs.insert(account.id)
                     errors.removeValue(forKey: account.id)
+                    unauthorizedIDs.remove(account.id)
                 case .unauthorized:
                     credits.removeValue(forKey: account.id)
+                    unauthorizedIDs.insert(account.id)
                     errors[account.id] = LanguageManager.tr("MiniMax Code 登录凭据已失效，请在客户端重新登录后再读取")
                 case .failed(let message):
                     errors[account.id] = message
@@ -1033,13 +1262,23 @@ final class MiniMaxAccountManager: ObservableObject {
                       let credential = account.miniMaxCredential else { return }
                 attemptedThisPass.insert(account.id)
                 var didClaim = false
-                let outcome = await MiniMaxService.shared.checkin(credential: credential)
+                let outcome = await MiniMaxService.shared.checkin(credential: credential, accountID: account.id)
                 switch outcome {
                 case .claimed:
                     didClaim = true
                     KimiAccountStore.shared.updateMiniMaxCheckinDate(id: account.id, date: today)
                     checkinErrors.removeValue(forKey: account.id)
                     checkinBlocked.removeValue(forKey: account.id)
+                    // 领取后立即同步余额，避免面板要等下一轮刷新才显示到账结果
+                    if let latestCredential = KimiAccountStore.shared.freshAccount(id: account.id)?.miniMaxCredential,
+                       case .success(let latestCredits) = await MiniMaxService.shared.fetchCredits(
+                           credential: latestCredential,
+                           accountID: account.id
+                       ) {
+                        credits[account.id] = latestCredits
+                        errors.removeValue(forKey: account.id)
+                        unauthorizedIDs.remove(account.id)
+                    }
                 case .alreadyCheckedIn:
                     // 服务端确认本轮已领（含手动领取）：同步本地记录，供展示与核对
                     KimiAccountStore.shared.updateMiniMaxCheckinDate(id: account.id, date: today)

@@ -496,6 +496,7 @@ final class KimiAccountStore {
     /// 主账号兜底：主账号 ID 为空或已不存在时，顺延为第一个账号；无账号时清空
     func ensurePrimaryAccount() {
         lock.lock()
+        if let latest = Self.loadFromDisk() { fileFormat = latest }
         let before = fileFormat
         if fileFormat.accounts.isEmpty {
             fileFormat.primaryAccountID = nil
@@ -515,11 +516,14 @@ final class KimiAccountStore {
 
     // MARK: 私有
 
-    /// 串行化所有写操作：修改内存状态后立即原子落盘
+    /// 串行化所有写操作：每次先合并磁盘上其它 Bar 实例的最新写入，再修改并原子落盘。
+    /// 状态没有变化时不写盘，避免签到日期等幂更新反复触发文件替换。
     private func mutate(_ body: (inout FileFormat) -> Void) {
         lock.lock()
+        if let latest = Self.loadFromDisk() { fileFormat = latest }
+        let before = fileFormat
         body(&fileFormat)
-        saveLocked()
+        if fileFormat != before { saveLocked() }
         lock.unlock()
     }
 

@@ -4303,6 +4303,17 @@
         }
       }
     },
+    "MiniMax Code 接口返回 HTTP %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MiniMax Code API returned HTTP %@"
+          }
+        }
+      }
+    },
     "MiniMax Code 接口返回错误：%@": {
       "extractionState": "manual",
       "localizations": {
@@ -4321,6 +4332,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "MiniMax Code account credential missing"
+          }
+        }
+      }
+    },
+    "查询失败：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Query failed: %@"
           }
         }
       }
@@ -4431,6 +4453,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "AStudio account credential missing"
+          }
+        }
+      }
+    },
+    "奖励弹窗处理失败：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to process the reward dialog: %@"
+          }
+        }
+      }
+    },
+    "已处理奖励弹窗，但未观察到积分到账": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The reward dialog was processed, but no credit increase was observed"
           }
         }
       }

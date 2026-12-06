@@ -10,10 +10,7 @@ struct AStudioCredits: Equatable, Sendable {
     let remaining: Double
     /// 星火积分池余额（sparkTotalBalance），与通用池独立统计
     let sparkRemaining: Double
-    let tier: String
-    /// 每日登录积分的档位额度（体验版 100 / 标准版 200 / 高级版 400）
-    let dailyLoginPoints: Double
-    /// 最近一批将到期积分的数量；没有可解析的到期时间时为 0
+    /// 最近一批将到期积分的数量；接口未提供批次数量时保持 0，不用整桶余额冒充
     let expiringCredits: Double
     /// 最近一批积分的到期时间；没有可解析的到期时间时为 nil
     let expiryDate: Date?
@@ -27,7 +24,8 @@ struct AStudioCredits: Equatable, Sendable {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        let calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         if calendar.isDate(expiryDate, inSameDayAs: Date()) {
             formatter.dateFormat = "HH:mm"
             return LanguageManager.tr("今日 %@", arguments: [formatter.string(from: expiryDate)])
@@ -39,7 +37,7 @@ struct AStudioCredits: Equatable, Sendable {
     /// 7 天内到期的积分视为临期（与 WorkBuddy / MiniMax 一致）
     var isExpiringSoon: Bool {
         guard let expiryDate else { return false }
-        return expiryDate.timeIntervalSinceNow <= 7 * 86400
+        return expiryDate > Date() && expiryDate.timeIntervalSinceNow <= 7 * 86400
     }
 }
 
@@ -53,14 +51,13 @@ enum AStudioFetchOutcome: Equatable {
 /// AStudio 的「签到」= 登录初始化（init-app）+ 奖励弹窗领取（complete）两步：
 /// 积分在 init-app 那一步入账，complete 只是关掉弹窗（通知），不是入账凭证。
 enum AStudioCheckinOutcome: Equatable {
-    /// 本轮观察到积分池正增长（不推断增长来源）
-    case claimed(Int)
-    /// 服务端确认弹窗领取成功，但本轮余额尚未刷新
-    case claimedPendingRefresh
-    /// 登录完成且没有待领取奖励，通常表示今天已经领过
+    /// 本轮 activity 桶明确增长；附带最新余额，供 UI 立即更新
+    case claimed(Int, AStudioCredits)
+    /// 初始化前后都没有每日奖励弹窗，且余额未新增
     case alreadyCheckedIn
     /// 每日登录活动未启用
     case inactive
+    /// 网络、解析或到账状态未确认；绝不写入今日已领日期
     case failed(String)
 }
 
@@ -161,9 +158,8 @@ final class AStudioService {
         guard let credential = readCurrentCredential() else {
             throw AStudioError.notSignedIn
         }
-        guard let config = try? await fetchPlanConfig(credential: credential) else {
-            throw AStudioError.unauthorized
-        }
+        // 用余额接口验证会话：临时网络 / 结构错误不再统一误报为登录失效
+        _ = try await fetchBalance(credential: credential)
         let name = credential.mobile.map { maskMobile($0) } ?? "AStudio \(credential.accountId.suffix(4))"
         return (credential, AStudioAccountProfile(accountId: credential.accountId, displayName: name))
     }
@@ -278,45 +274,22 @@ final class AStudioService {
 
     private struct PlanConfig {
         let dailyLoginEnabled: Bool
-        let dailyLoginPoints: Double
-        let tier: String
     }
 
-    /// 读套餐配置：dailyLoginEnabled 仅布尔 false 视为活动关闭，非布尔值继续探测。
-    /// 实测结构（2026-12 校验）：
-    /// ```
-    /// { "dailyLoginEnabled": true, "dailyLoginValidDays": 31,
-    ///   "plans": [ { "planCode": "TRIAL", "planName": "体验版", "dailyLoginPoints": 100 }, ... ] }
-    /// ```
-    /// dailyLoginPoints 在 plans[] 里（按档位），不在顶层；套餐名同样取自 plans。
+    /// 只读取活动开关。plans[] 是全量档位列表，不含当前账号档位；
+    /// 不能再用 plans.first / 最低额度冒充当前套餐。
     private func fetchPlanConfig(credential: AStudioCredential) async throws -> PlanConfig {
         let json = try await perform(path: "membership/plan-config", method: "GET", credential: credential)
-        let data = json["data"] as? [String: Any] ?? [:]
-        let enabled: Bool
-        if let value = data["dailyLoginEnabled"] as? Bool {
-            enabled = value
-        } else if let value = data["dailyLoginEnabled"] as? NSNumber,
-                  CFGetTypeID(value) == CFBooleanGetTypeID() {
-            enabled = value.boolValue
-        } else {
-            enabled = true  // 非布尔值不视为关闭
+        guard let data = json["data"] as? [String: Any] else { throw AStudioError.invalidResponse }
+        guard let raw = data["dailyLoginEnabled"] else {
+            // 旧版接口没有该字段时保持探测，不能误判活动关闭
+            return PlanConfig(dailyLoginEnabled: true)
         }
-        // 档位额度从 plans[] 取；顶层字段仅作旧版兜底
-        var dailyPoints = numericValue(data, keys: ["dailyLoginPoints", "daily_login_points"]) ?? 0
-        var tier = (data["planName"] as? String) ?? (data["plan_name"] as? String) ?? ""
-        if let plans = data["plans"] as? [[String: Any]] {
-            // 无法从账号面拿到当前档位时，取额度最小的一档（体验版）作为保守展示
-            let points = plans.compactMap { numericValue($0, keys: ["dailyLoginPoints"]) }
-            if dailyPoints == 0, let minimum = points.min() { dailyPoints = minimum }
-            if tier.isEmpty {
-                tier = (plans.first?["planName"] as? String) ?? ""
-            }
+        if let value = raw as? Bool { return PlanConfig(dailyLoginEnabled: value) }
+        if let value = raw as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
+            return PlanConfig(dailyLoginEnabled: value.boolValue)
         }
-        return PlanConfig(
-            dailyLoginEnabled: enabled,
-            dailyLoginPoints: dailyPoints,
-            tier: tier
-        )
+        throw AStudioError.invalidResponse
     }
 
     // MARK: - 积分余额
@@ -324,61 +297,76 @@ final class AStudioService {
     private struct BalanceSnapshot {
         let total: Double
         let spark: Double
+        /// 每日登录积分所在的 activity 桶；签到差值只比较这个桶
+        let activity: Double
         let expiryDate: Date?
         let expiringCredits: Double
+
+        var credits: AStudioCredits {
+            AStudioCredits(
+                remaining: total,
+                sparkRemaining: spark,
+                expiringCredits: expiringCredits,
+                expiryDate: expiryDate
+            )
+        }
     }
 
-    /// 读双积分池余额（totalBalance 通用池 + sparkTotalBalance 星火池，两池独立）。
-    /// 实测结构（2026-12 校验）：
-    /// ```
-    /// { "totalAmount": 1100, "totalBalance": 1099,
-    ///   "activityTotal": 1100, "activityBalance": 1099,
-    ///   "activityNextExpireTime": "2027-01-06T15:04:42",
-    ///   "sparkTotalBalance": 0, ... }
-    /// ```
-    /// 每日登录积分入 activity 桶，到期时间在 activityNextExpireTime（ISO8601 无时区，按北京时间）。
+    /// 读双积分池余额。关键余额字段缺失即失败，绝不静默按 0 处理。
     private func fetchBalance(credential: AStudioCredential) async throws -> BalanceSnapshot {
         let json = try await perform(path: "points/balance", method: "GET", credential: credential)
-        let data = json["data"] as? [String: Any] ?? [:]
+        guard let data = json["data"] as? [String: Any],
+              let total = numericValue(data, keys: ["totalBalance", "total_balance"]),
+              let spark = numericValue(data, keys: ["sparkTotalBalance", "spark_total_balance"]),
+              let activity = numericValue(data, keys: ["activityBalance", "activity_balance"]),
+              total.isFinite, spark.isFinite, activity.isFinite,
+              total >= 0, spark >= 0, activity >= 0 else {
+            throw AStudioError.invalidResponse
+        }
 
-        // 到期时间：优先取 activity 桶（每日登录积分所在），其次任意一个非空桶
-        let expiry = parseDate(data["activityNextExpireTime"])
-            ?? parseDate(data["memberNextExpireTime"])
-            ?? parseDate(data["buyNextExpireTime"])
-        // 临期数量取对应桶的余额
-        let expiringCredits: Double
-        if parseDate(data["activityNextExpireTime"]) != nil {
-            expiringCredits = numericValue(data, keys: ["activityBalance"]) ?? 0
-        } else if parseDate(data["memberNextExpireTime"]) != nil {
-            expiringCredits = numericValue(data, keys: ["memberBalance"]) ?? 0
-        } else if parseDate(data["buyNextExpireTime"]) != nil {
-            expiringCredits = numericValue(data, keys: ["buyBalance"]) ?? 0
-        } else {
-            expiringCredits = 0
+        struct ExpiryBucket {
+            let date: Date
+            let amount: Double?
+        }
+        let now = Date()
+        let buckets = [
+            ExpiryBucket(
+                date: parseDate(data["activityNextExpireTime"]) ?? .distantPast,
+                amount: numericValue(data, keys: ["activityNextExpireAmount", "activityNextExpireBalance"])
+            ),
+            ExpiryBucket(
+                date: parseDate(data["memberNextExpireTime"]) ?? .distantPast,
+                amount: numericValue(data, keys: ["memberNextExpireAmount", "memberNextExpireBalance"])
+            ),
+            ExpiryBucket(
+                date: parseDate(data["buyNextExpireTime"]) ?? .distantPast,
+                amount: numericValue(data, keys: ["buyNextExpireAmount", "buyNextExpireBalance"])
+            ),
+        ].filter { $0.date > now }
+        let expiryDate = buckets.map(\.date).min()
+        // 接口只给“下一到期时间”、不给批次数量时保持未知；不能拿整桶余额冒充临期数量。
+        let expiringCredits = buckets.reduce(0.0) { total, bucket in
+            guard bucket.date == expiryDate, let amount = bucket.amount, amount.isFinite, amount >= 0 else {
+                return total
+            }
+            return total + amount
         }
 
         return BalanceSnapshot(
-            total: numericValue(data, keys: ["totalBalance", "total_balance"]) ?? 0,
-            spark: numericValue(data, keys: ["sparkTotalBalance", "spark_total_balance"]) ?? 0,
-            expiryDate: expiry,
+            total: total,
+            spark: spark,
+            activity: activity,
+            expiryDate: expiryDate,
             expiringCredits: expiringCredits
         )
     }
 
     // MARK: - 查积分（对外）
 
+    /// 积分查询只依赖余额接口；套餐配置属于签到前置条件，不与查询耦合。
     func fetchCredits(credential: AStudioCredential) async -> AStudioFetchOutcome {
         do {
-            let config = try await fetchPlanConfig(credential: credential)
-            let balance = try await fetchBalance(credential: credential)
-            return .success(AStudioCredits(
-                remaining: balance.total,
-                sparkRemaining: balance.spark,
-                tier: simplifyTier(config.tier),
-                dailyLoginPoints: config.dailyLoginPoints,
-                expiringCredits: balance.expiringCredits,
-                expiryDate: balance.expiryDate
-            ))
+            return .success(try await fetchBalance(credential: credential).credits)
         } catch AStudioError.unauthorized {
             return .unauthorized
         } catch let error as AStudioError {
@@ -388,27 +376,21 @@ final class AStudioService {
         }
     }
 
-    /// 套餐名简化：保留付费档位，体验版归为免费版
-    private func simplifyTier(_ name: String) -> String {
-        if name.isEmpty { return "" }
-        if name.contains("高级") || name.contains("Pro") || name.contains("Enjoy") { return "高级版" }
-        if name.contains("标准") || name.contains("基础") || name.contains("Standard") { return "标准版" }
-        if name.contains("体验") || name.contains("试用") || name.contains("免费") || name.contains("Free") {
-            return "免费版"
-        }
-        return name
-    }
-
     // MARK: - 每日登录积分领取
 
-    /// 领取每日登录积分（幂等）。
-    /// 流程：plan-config → 余额前值 → init-app（入账发生在这步）→ pending → complete（关弹窗）
-    ///      → 等 2.5 秒 → 余额后值 → 差值判据
+    private struct RewardPopup {
+        let popupID: String
+        let instanceKey: String
+    }
+
+    /// 领取每日登录积分。到账证据只有 activity 桶增长；complete 仅负责关闭通知，
+    /// 绝不能作为领取成功依据。未确认一律返回失败，不写本地已领日期。
     func checkin(credential: AStudioCredential) async -> AStudioCheckinOutcome {
         do {
             let config = try await fetchPlanConfig(credential: credential)
             guard config.dailyLoginEnabled else { return .inactive }
 
+            let beforePending = try await rewardPopups(credential: credential)
             let before = try await fetchBalance(credential: credential)
 
             // 活跃触发：桌面端每次启动都会调，服务端在这一步结算当天登录奖励并入账
@@ -417,30 +399,41 @@ final class AStudioService {
                 method: "POST",
                 credential: credential
             )
-            // init-app 另要求 banned=false
             if let data = initJSON["data"] as? [String: Any],
                (data["banned"] as? Bool) == true {
                 return .failed(LanguageManager.tr("账号已被服务端限制"))
             }
 
-            // 关掉每日奖励弹窗（只是通知，不是入账凭证；幂等，重复调用照常成功）
-            let popupCompleted = await completeRewardPopups(credential: credential)
-
-            // 等待服务端刷新余额
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            guard let after = try? await fetchBalance(credential: credential) else {
-                // 余额读不到：服务端已确认领取就算成功，不伪报余额增长
-                return popupCompleted ? .claimedPendingRefresh : .alreadyCheckedIn
+            let afterPending = try await rewardPopups(credential: credential)
+            var popupFailure: String?
+            for popup in afterPending {
+                do {
+                    try await completeRewardPopup(popup, credential: credential)
+                } catch {
+                    popupFailure = error.localizedDescription
+                }
             }
 
-            let delta = (after.total - before.total) + (after.spark - before.spark)
-            if delta > 0 {
-                return .claimed(Int(delta))
+            // 余额到账可能异步刷新：短轮询 activity 桶，而不是固定等待一次。
+            for delay in [0.8, 1.5, 2.5] {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                let after = try await fetchBalance(credential: credential)
+                let delta = after.activity - before.activity
+                if delta > 0 {
+                    return .claimed(Int(delta.rounded()), after.credits)
+                }
             }
-            if popupCompleted {
-                return .claimedPendingRefresh
+
+            if let popupFailure {
+                return .failed(LanguageManager.tr("奖励弹窗处理失败：%@", arguments: [popupFailure]))
             }
-            return .alreadyCheckedIn
+            if !afterPending.isEmpty {
+                return .failed(LanguageManager.tr("已处理奖励弹窗，但未观察到积分到账"))
+            }
+            if beforePending.isEmpty && afterPending.isEmpty {
+                return .alreadyCheckedIn
+            }
+            return .failed(LanguageManager.tr("领取结果未确认"))
         } catch AStudioError.unauthorized {
             return .failed(LanguageManager.tr("登录失效，请重新读取本机账号"))
         } catch let error as AStudioError {
@@ -450,49 +443,44 @@ final class AStudioService {
         }
     }
 
-    /// 读取待领取弹窗并只完成 DAILY_REWARD_DIALOG / 含 REWARD 的推广位。
-    /// 返回是否至少成功 complete 了一条。
-    private func completeRewardPopups(credential: AStudioCredential) async -> Bool {
-        guard let json = try? await perform(
+    /// 读取待领取弹窗；接口或结构异常必须失败，不能把它当成“没有奖励”。
+    private func rewardPopups(credential: AStudioCredential) async throws -> [RewardPopup] {
+        let json = try await perform(
             path: "client-popups/pending",
             method: "GET",
             credential: credential
-        ) else { return false }
-        guard let data = json["data"] else { return false }
-        let popups: [[String: Any]]
+        )
+        guard let data = json["data"] else { throw AStudioError.invalidResponse }
+        let rawPopups: [[String: Any]]
         if let list = data as? [[String: Any]] {
-            popups = list
+            rawPopups = list
         } else if let wrapper = data as? [String: Any],
                   let list = wrapper["popups"] as? [[String: Any]] {
-            popups = list
+            rawPopups = list
         } else {
-            return false
+            throw AStudioError.invalidResponse
         }
 
-        var completedAny = false
-        for popup in popups {
+        return rawPopups.compactMap { popup in
             let type = (popup["type"] as? String) ?? (popup["popupType"] as? String) ?? ""
             let bizType = (popup["bizType"] as? String) ?? (popup["biz_type"] as? String) ?? ""
-            let isReward = type == "DAILY_REWARD_DIALOG"
-                || type.contains("REWARD")
-                || bizType.contains("REWARD")
-            guard isReward else { continue }
-            guard let popupID = popup["popupId"] as? String ?? popup["popup_id"] as? String,
+            guard type == "DAILY_REWARD_DIALOG" || type.contains("REWARD") || bizType.contains("REWARD"),
+                  let popupID = popup["popupId"] as? String ?? popup["popup_id"] as? String,
                   let instanceKey = popup["instanceKey"] as? String ?? popup["instance_key"] as? String else {
-                continue
+                return nil
             }
-            // complete 成功时允许 data 为 null
-            if let _ = try? await perform(
-                path: "client-popups/complete",
-                method: "POST",
-                credential: credential,
-                body: ["popupId": popupID, "instanceKey": instanceKey, "completed": true],
-                allowsNullData: true
-            ) {
-                completedAny = true
-            }
+            return RewardPopup(popupID: popupID, instanceKey: instanceKey)
         }
-        return completedAny
+    }
+
+    private func completeRewardPopup(_ popup: RewardPopup, credential: AStudioCredential) async throws {
+        _ = try await perform(
+            path: "client-popups/complete",
+            method: "POST",
+            credential: credential,
+            body: ["popupId": popup.popupID, "instanceKey": popup.instanceKey, "completed": true],
+            allowsNullData: true
+        )
     }
 
     // MARK: - 客户端状态
@@ -583,6 +571,8 @@ final class AStudioAccountManager: ObservableObject {
     @Published private(set) var credits: [UUID: AStudioCredits] = [:]
     @Published private(set) var loadingIDs: Set<UUID> = []
     @Published private(set) var errors: [UUID: String] = [:]
+    /// 已明确失效的登录态；查询失败不会清除，只有下次成功才恢复
+    @Published private(set) var unauthorizedIDs: Set<UUID> = []
     @Published private(set) var checkinErrors: [UUID: String] = [:]
     /// 服务端未启用每日登录活动：探测确认后才记录，供卡片灰色信息标展示
     @Published private(set) var checkinBlocked: [UUID: String] = [:]
@@ -598,6 +588,7 @@ final class AStudioAccountManager: ObservableObject {
         let ids = Set(accounts.map(\.id))
         credits = credits.filter { ids.contains($0.key) }
         errors = errors.filter { ids.contains($0.key) }
+        unauthorizedIDs = unauthorizedIDs.filter { ids.contains($0) }
         checkinErrors = checkinErrors.filter { ids.contains($0.key) }
         checkinBlocked = checkinBlocked.filter { ids.contains($0.key) }
         guard !accounts.isEmpty else { return }
@@ -622,8 +613,10 @@ final class AStudioAccountManager: ObservableObject {
                     credits[account.id] = value
                     succeededIDs.insert(account.id)
                     errors.removeValue(forKey: account.id)
+                    unauthorizedIDs.remove(account.id)
                 case .unauthorized:
                     credits.removeValue(forKey: account.id)
+                    unauthorizedIDs.insert(account.id)
                     errors[account.id] = LanguageManager.tr("AStudio 登录凭据已失效，请在客户端重新登录后再读取")
                 case .failed(let message):
                     errors[account.id] = message
@@ -648,7 +641,10 @@ final class AStudioAccountManager: ObservableObject {
             while !Task.isCancelled {
                 let today = Self.todayString()
                 let pending = KimiAccountStore.shared.freshAccounts().filter {
-                    $0.provider == .aStudio && !attemptedThisPass.contains($0.id)
+                    $0.provider == .aStudio
+                        && !attemptedThisPass.contains($0.id)
+                        // init-app 有副作用；已由服务端确认过的当天，普通刷新只查余额，不重复触发
+                        && $0.aStudioCredential?.lastCheckinDate != today
                 }
                 guard let account = pending.first,
                       let credential = account.aStudioCredential else { return }
@@ -656,8 +652,9 @@ final class AStudioAccountManager: ObservableObject {
                 var didClaim = false
                 let outcome = await AStudioService.shared.checkin(credential: credential)
                 switch outcome {
-                case .claimed, .claimedPendingRefresh:
+                case .claimed(_, let latestCredits):
                     didClaim = true
+                    credits[account.id] = latestCredits
                     KimiAccountStore.shared.updateAStudioCheckinDate(id: account.id, date: today)
                     checkinErrors.removeValue(forKey: account.id)
                     checkinBlocked.removeValue(forKey: account.id)

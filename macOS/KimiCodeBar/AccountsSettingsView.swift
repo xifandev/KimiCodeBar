@@ -9,6 +9,8 @@ import SwiftUI
 struct AccountsSettingsView: View {
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
+    @StateObject private var miniMaxManager = MiniMaxAccountManager.shared
+    @StateObject private var aStudioManager = AStudioAccountManager.shared
 
     // 重命名弹窗状态
     @State private var renamingAccount: KimiAccount?
@@ -51,6 +53,22 @@ struct AccountsSettingsView: View {
         return order.map { ($0, grouped[$0] ?? []) }
     }
 
+    /// 独立刷新轨道的登录失效状态同步到账号行，设置页才能显示「登录失效」。
+    private func accountState(for account: KimiAccount) -> KimiAccountState {
+        switch account.provider {
+        case .minimaxCode:
+            return miniMaxManager.unauthorizedIDs.contains(account.id)
+                ? .unauthorized
+                : (model.accountStates[account.id] ?? .idle)
+        case .aStudio:
+            return aStudioManager.unauthorizedIDs.contains(account.id)
+                ? .unauthorized
+                : (model.accountStates[account.id] ?? .idle)
+        default:
+            return model.accountStates[account.id] ?? .idle
+        }
+    }
+
     /// 单个账号行（平铺与折叠组内共用）
     private func accountRowView(_ account: KimiAccount) -> some View {
         AccountRow(
@@ -60,7 +78,7 @@ struct AccountsSettingsView: View {
             credential: account.credential,
             isPrimary: account.id == model.primaryAccountID,
             isCliActive: account.id == model.cliActiveAccountID,
-            state: model.accountStates[account.id] ?? .idle,
+            state: accountState(for: account),
             membershipLevel: model.accountQuotas[account.id]?.membershipLevel,
             reauthorizeDisabled: model.oauthLoginInProgress,
             onSwitchCli: { requestCliSwitch(account) },
@@ -92,7 +110,7 @@ struct AccountsSettingsView: View {
         let isExpanded = expandedProviders.contains(section.provider)
         let isHovered = hoveredProviderHeader == section.provider
         let unauthorizedCount = section.accounts.filter {
-            if case .unauthorized = model.accountStates[$0.id] ?? .idle { return true }
+            if case .unauthorized = accountState(for: $0) { return true }
             return false
         }.count
 
