@@ -16,6 +16,8 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
     case antigravity
     case qoderCN = "qoder-cn"
     case codex
+    case minimaxCode = "minimax-code"
+    case aStudio = "astudio"
 
     var id: String { rawValue }
 
@@ -28,6 +30,8 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .antigravity: return "Antigravity"
         case .qoderCN: return "Qoder CN"
         case .codex: return "ChatGPT"
+        case .minimaxCode: return "MiniMax Code"
+        case .aStudio: return "AStudio"
         }
     }
 
@@ -39,6 +43,8 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .antigravity: return "a.circle"
         case .qoderCN: return "q.circle"
         case .codex: return "c.circle"
+        case .minimaxCode: return "m.circle"
+        case .aStudio: return "a.circle"
         }
     }
 
@@ -55,6 +61,8 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .antigravity: return "antigravity-logo"
         case .qoderCN: return "q.circle"
         case .codex: return "chatgpt-logo"
+        case .minimaxCode: return "minimax-logo"
+        case .aStudio: return "astudio-logo"
         }
     }
 
@@ -67,6 +75,8 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         case .antigravity: return [.oauth]
         case .qoderCN: return [.localRead]
         case .codex: return [.localRead]
+        case .minimaxCode: return [.localRead]
+        case .aStudio: return [.localRead]
         }
     }
 }
@@ -100,6 +110,8 @@ enum AccountCredential: Codable, Equatable {
     case antigravity(AntigravityCredential)
     case qoderCN(QoderCredential)
     case codex(CodexCredential)
+    case minimaxCode(MiniMaxCredential)
+    case aStudio(AStudioCredential)
 }
 
 /// WorkBuddy 账号凭证：token 对 + 快照 + 签到日期。
@@ -129,6 +141,39 @@ struct QoderCredential: Codable, Equatable {
     /// 客户端 auth 文件密文快照
     var authSnapshot: Data
     var profileOverlaySnapshot: Data?
+    /// 最近一次服务端确认本轮已领的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
+    var lastCheckinDate: String?
+}
+
+/// MiniMax Code 账号：Shared MCode OAuth 架构的 token 对。
+/// access token 有效期仅 1 小时，refresh token 为轮换制（刷新后旧值立即作废，必须原子写回）。
+struct MiniMaxCredential: Codable, Equatable {
+    /// auth.json records 的 key（形如 `service\0account`），账号唯一标识
+    var accountKey: String
+    var accessToken: String
+    var refreshToken: String
+    /// access token 到期时间（毫秒时间戳）
+    var expiresAtMs: Double
+    /// 凭据代数：写回时 auth.json 与 auth-state.json 两边必须一致，否则客户端判定凭据不可用
+    var generation: Int
+    var loginEpoch: String?
+    var clientID: String
+    var scopes: [String]?
+    var audience: String?
+    /// 凭据所在目录（~/.minimax/auth/<buildEnv>/<region>/<clientId>），续期写回用
+    var authDirectoryPath: String
+    /// 最近一次服务端确认本轮已领的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
+    var lastCheckinDate: String?
+}
+
+/// AStudio 账号：桌面端会话 Cookie 三件套（token / accountId / ssoSessionId）。
+struct AStudioCredential: Codable, Equatable {
+    var accountId: String
+    var uid: String
+    var token: String
+    var ssoSessionId: String
+    /// 登录手机号（仅用于展示脱敏昵称）
+    var mobile: String?
     /// 最近一次服务端确认本轮已领的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
     var lastCheckinDate: String?
 }
@@ -179,6 +224,18 @@ struct KimiAccount: Codable, Equatable, Identifiable {
     /// Codex (ChatGPT) 凭证便捷访问
     var codexCredential: CodexCredential? {
         if case .codex(let cred) = credential { return cred }
+        return nil
+    }
+
+    /// MiniMax Code 凭证便捷访问
+    var miniMaxCredential: MiniMaxCredential? {
+        if case .minimaxCode(let cred) = credential { return cred }
+        return nil
+    }
+
+    /// AStudio 凭证便捷访问
+    var aStudioCredential: AStudioCredential? {
+        if case .aStudio(let cred) = credential { return cred }
         return nil
     }
 
@@ -357,6 +414,22 @@ final class KimiAccountStore {
         }
     }
 
+    /// 更新 MiniMax Code 账号的凭证（token 续期后落盘）
+    func updateMiniMaxCredential(id: UUID, credential: MiniMaxCredential) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
+            format.accounts[index].credential = .minimaxCode(credential)
+        }
+    }
+
+    /// 更新 AStudio 账号的凭证（重新读取本机登录态后落盘）
+    func updateAStudioCredential(id: UUID, credential: AStudioCredential) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
+            format.accounts[index].credential = .aStudio(credential)
+        }
+    }
+
     /// 更新 WorkBuddy 账号的签到日期
     func updateWorkBuddyCheckinDate(id: UUID, date: String) {
         mutate { format in
@@ -373,6 +446,24 @@ final class KimiAccountStore {
                   case .qoderCN(var cred) = format.accounts[index].credential else { return }
             cred.lastCheckinDate = date
             format.accounts[index].credential = .qoderCN(cred)
+        }
+    }
+
+    func updateMiniMaxCheckinDate(id: UUID, date: String) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }),
+                  case .minimaxCode(var cred) = format.accounts[index].credential else { return }
+            cred.lastCheckinDate = date
+            format.accounts[index].credential = .minimaxCode(cred)
+        }
+    }
+
+    func updateAStudioCheckinDate(id: UUID, date: String) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }),
+                  case .aStudio(var cred) = format.accounts[index].credential else { return }
+            cred.lastCheckinDate = date
+            format.accounts[index].credential = .aStudio(cred)
         }
     }
 

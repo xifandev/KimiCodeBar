@@ -11,6 +11,8 @@
 		145CD546D644400198EA5E79 /* DeepSeekBalanceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2843BDA7749D4A188DD90B73 /* DeepSeekBalanceService.swift */; };
 		7B1CA15E0000000000D10001 /* WorkBuddyService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000D10002 /* WorkBuddyService.swift */; };
 		7B1CA15E0000000000E00001 /* QoderService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000E00002 /* QoderService.swift */; };
+		7B1CA15E0000000000F10001 /* MiniMaxService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000F10002 /* MiniMaxService.swift */; };
+		7B1CA15E0000000000F20001 /* AStudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000F20002 /* AStudioService.swift */; };
 		2ACCAAC36EA5468998428B73 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 510792D7AE86479585E4504C /* Assets.xcassets */; };
 		4f9dbf90dffc49ad85242801801d170f /* KimiWebLaunchAgentManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = c68dac1893a64de08b00b18830c9deba /* KimiWebLaunchAgentManager.swift */; };
 		5495A4989471440499609844857244DC /* KimiArchiveManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B0FB687D9C4B9EB604A1EDB57506EC /* KimiArchiveManager.swift */; };
@@ -35,6 +37,8 @@
 		2843BDA7749D4A188DD90B73 /* DeepSeekBalanceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekBalanceService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000D10002 /* WorkBuddyService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkBuddyService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000E00002 /* QoderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QoderService.swift; sourceTree = "<group>"; };
+		7B1CA15E0000000000F10002 /* MiniMaxService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniMaxService.swift; sourceTree = "<group>"; };
+		7B1CA15E0000000000F20002 /* AStudioService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AStudioService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityOAuthService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000A00004 /* AntigravityQuotaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityQuotaService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000F00002 /* CodexQuotaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaService.swift; sourceTree = "<group>"; };
@@ -105,6 +109,8 @@
 				2843BDA7749D4A188DD90B73 /* DeepSeekBalanceService.swift */,
 				7B1CA15E0000000000D10002 /* WorkBuddyService.swift */,
 				7B1CA15E0000000000E00002 /* QoderService.swift */,
+				7B1CA15E0000000000F10002 /* MiniMaxService.swift */,
+				7B1CA15E0000000000F20002 /* AStudioService.swift */,
 				7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */,
 				7B1CA15E0000000000A00004 /* AntigravityQuotaService.swift */,
 				7B1CA15E0000000000F00002 /* CodexQuotaService.swift */,
@@ -204,6 +210,8 @@
 				145CD546D644400198EA5E79 /* DeepSeekBalanceService.swift in Sources */,
 				7B1CA15E0000000000D10001 /* WorkBuddyService.swift in Sources */,
 				7B1CA15E0000000000E00001 /* QoderService.swift in Sources */,
+				7B1CA15E0000000000F10001 /* MiniMaxService.swift in Sources */,
+				7B1CA15E0000000000F20001 /* AStudioService.swift in Sources */,
 				7B1CA15E0000000000A00001 /* AntigravityOAuthService.swift in Sources */,
 				7B1CA15E0000000000A00003 /* AntigravityQuotaService.swift in Sources */,
 				7B1CA15E0000000000F00001 /* CodexQuotaService.swift in Sources */,

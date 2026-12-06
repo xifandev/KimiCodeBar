@@ -485,6 +485,10 @@ private struct AddAccountSheet: View {
                     qoderAddEntry
                 } else if selectedProvider == .codex {
                     codexAddEntry
+                } else if selectedProvider == .minimaxCode {
+                    miniMaxAddEntry
+                } else if selectedProvider == .aStudio {
+                    aStudioAddEntry
                 } else if selectedProvider == .deepseek {
                     apiKeyInputArea
                 } else if selectedProvider == .antigravity {
@@ -630,6 +634,10 @@ private struct AddAccountSheet: View {
             return Color(red: 0.30, green: 0.52, blue: 0.91).opacity(0.10)
         case .codex:
             return .kimiTextPrimary.opacity(0.08)
+        case .minimaxCode:
+            return Color(red: 0.35, green: 0.45, blue: 1.00).opacity(0.10)
+        case .aStudio:
+            return Color(red: 0.38, green: 0.32, blue: 0.95).opacity(0.10)
         }
     }
 
@@ -642,6 +650,8 @@ private struct AddAccountSheet: View {
         case .kimi: return languageManager.tr("选择登录方式")
         case .qoderCN: return languageManager.tr("选择添加方式")
         case .codex: return languageManager.tr("选择添加方式")
+        case .minimaxCode: return languageManager.tr("选择添加方式")
+        case .aStudio: return languageManager.tr("选择添加方式")
         }
     }
 
@@ -860,6 +870,138 @@ private struct AddAccountSheet: View {
         }
     }
 
+    // MARK: MiniMax Code 添加入口
+
+    /// MiniMax Code 平台添加入口：读取本机 ~/.minimax/auth 下的 Shared MCode OAuth 凭据。
+    /// 明文 JSON，不触发钥匙串授权弹窗。
+    @State private var isReadingMiniMax = false
+    @State private var isHoveredMiniMaxRead = false
+    @State private var isHoveredMiniMaxCancel = false
+
+    private var miniMaxAddEntry: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LText("从本机客户端读取")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.kimiTextSecondary)
+
+            LText("需先在 MiniMax Code 客户端登录目标账号，再读取本机登录态。读取后自动查询积分并每日签到。")
+                .font(.system(size: 11))
+                .foregroundStyle(.kimiTextTertiary)
+
+            HStack(spacing: 10) {
+                Button(action: submitMiniMaxAdd) {
+                    Text(isReadingMiniMax ? languageManager.tr("读取中…") : languageManager.tr("读取本机"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHoveredMiniMaxRead ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredMiniMaxRead ? 0.14 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveredMiniMaxRead = $0 }
+                .cursor(isReadingMiniMax ? .arrow : .pointingHand)
+                .disabled(isReadingMiniMax)
+
+                if isReadingMiniMax { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(action: onDismiss) {
+                    Text(languageManager.tr("取消"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHoveredMiniMaxCancel ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredMiniMaxCancel ? 0.14 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveredMiniMaxCancel = $0 }
+                .cursor(isReadingMiniMax ? .arrow : .pointingHand)
+                .disabled(isReadingMiniMax)
+            }
+
+            if let apiKeyError {
+                ErrorMessageView(message: apiKeyError)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func submitMiniMaxAdd() {
+        isReadingMiniMax = true
+        Task {
+            let error = await KimiCodeBarModel.shared.addMiniMaxCodeAccount()
+            isReadingMiniMax = false
+            if let error { apiKeyError = error } else { onDismiss() }
+        }
+    }
+
+    // MARK: AStudio 添加入口
+
+    /// AStudio 平台添加入口：读取本机 ~/.acode 下的桌面端会话文件。
+    /// 明文 JSON，不触发钥匙串授权弹窗。
+    @State private var isReadingAStudio = false
+    @State private var isHoveredAStudioRead = false
+    @State private var isHoveredAStudioCancel = false
+
+    private var aStudioAddEntry: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LText("从本机客户端读取")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.kimiTextSecondary)
+
+            LText("需先在 AStudio 客户端登录目标账号，再读取本机登录态。读取后自动查询积分并每日领取登录积分。")
+                .font(.system(size: 11))
+                .foregroundStyle(.kimiTextTertiary)
+
+            HStack(spacing: 10) {
+                Button(action: submitAStudioAdd) {
+                    Text(isReadingAStudio ? languageManager.tr("读取中…") : languageManager.tr("读取本机"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHoveredAStudioRead ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredAStudioRead ? 0.14 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveredAStudioRead = $0 }
+                .cursor(isReadingAStudio ? .arrow : .pointingHand)
+                .disabled(isReadingAStudio)
+
+                if isReadingAStudio { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(action: onDismiss) {
+                    Text(languageManager.tr("取消"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHoveredAStudioCancel ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredAStudioCancel ? 0.14 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveredAStudioCancel = $0 }
+                .cursor(isReadingAStudio ? .arrow : .pointingHand)
+                .disabled(isReadingAStudio)
+            }
+
+            if let apiKeyError {
+                ErrorMessageView(message: apiKeyError)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func submitAStudioAdd() {
+        isReadingAStudio = true
+        Task {
+            let error = await KimiCodeBarModel.shared.addAStudioAccount()
+            isReadingAStudio = false
+            if let error { apiKeyError = error } else { onDismiss() }
+        }
+    }
+
     // MARK: Antigravity 添加入口
 
     @State private var isLoggingInAntigravity = false
@@ -1074,6 +1216,10 @@ private struct AccountRow: View {
             return Color(red: 0.30, green: 0.52, blue: 0.91).opacity(0.10)
         case .codex:
             return .kimiTextPrimary.opacity(0.08)
+        case .minimaxCode:
+            return Color(red: 0.35, green: 0.45, blue: 1.00).opacity(0.10)
+        case .aStudio:
+            return Color(red: 0.38, green: 0.32, blue: 0.95).opacity(0.10)
         }
     }
 
@@ -1131,8 +1277,11 @@ private struct AccountRow: View {
                 )
 
                 if case .unauthorized = state {
-                    // WorkBuddy 不展示重新授权/修改 Key 按钮，token 失效后用户需重新读取本地或删除账号
-                    if isOAuth, provider != .workbuddy {
+                    // 本机读取类平台（WorkBuddy / Qoder CN / MiniMax Code / AStudio）不展示
+                    // 重新授权/修改 Key 按钮：凭据由客户端管理，失效后需重新读取本机或删除账号
+                    let isLocalRead = provider == .workbuddy || provider == .qoderCN
+                        || provider == .minimaxCode || provider == .aStudio
+                    if isOAuth, !isLocalRead {
                         AccountActionButton(
                             title: languageManager.tr("重新授权"),
                             color: .kimiBlue,
@@ -1140,7 +1289,7 @@ private struct AccountRow: View {
                             disabled: reauthorizeDisabled,
                             action: onReauthorize
                         )
-                    } else if provider != .workbuddy && provider != .qoderCN {
+                    } else if !isLocalRead {
                         AccountActionButton(
                             title: languageManager.tr("修改 Key"),
                             color: .kimiBlue,

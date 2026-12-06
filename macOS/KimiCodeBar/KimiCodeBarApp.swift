@@ -209,6 +209,24 @@ struct KimiLabel: View {
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .monospacedDigit()
             }
+        } else if model.primaryAccount?.provider == .minimaxCode {
+            if let primary = model.primaryAccount,
+               let credits = MiniMaxAccountManager.shared.credits[primary.id] {
+                Image(nsImage: MenuBarTextRenderer.workBuddyImage(creditsText: credits.remainingText))
+            } else {
+                Text(model.text)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+            }
+        } else if model.primaryAccount?.provider == .aStudio {
+            if let primary = model.primaryAccount,
+               let credits = AStudioAccountManager.shared.credits[primary.id] {
+                Image(nsImage: MenuBarTextRenderer.workBuddyImage(creditsText: credits.remainingText))
+            } else {
+                Text(model.text)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+            }
         } else if model.primaryAccount?.provider == .codex {
             // Codex 主账号：复用 Kimi 的 7D/5H/月 行式渲染；K/Kimi 品牌前缀样式不适用，归一到 compact
             if let primary = model.primaryAccount,
@@ -1178,6 +1196,24 @@ struct KimiMenu: View {
                     NSWorkspace.shared.open(QoderService.consoleURL)
                 }
             )
+        case .minimaxCode:
+            ActionButton(
+                title: languageManager.tr("控制台"),
+                imageIcon: AccountProvider.minimaxCode.logoImageName,
+                action: {
+                    dismissMenuBarPanel()
+                    NSWorkspace.shared.open(MiniMaxService.consoleURL)
+                }
+            )
+        case .aStudio:
+            ActionButton(
+                title: languageManager.tr("控制台"),
+                imageIcon: AccountProvider.aStudio.logoImageName,
+                action: {
+                    dismissMenuBarPanel()
+                    NSWorkspace.shared.open(AStudioService.consoleURL)
+                }
+            )
         case .codex:
             ActionButton(
                 title: languageManager.tr("控制台"),
@@ -1862,6 +1898,10 @@ struct AccountQuotaListView: View {
                     WorkBuddyCard(account: account)
                 } else if account.provider == .qoderCN {
                     QoderCNCard(account: account)
+                } else if account.provider == .minimaxCode {
+                    MiniMaxCodeCard(account: account)
+                } else if account.provider == .aStudio {
+                    AStudioCard(account: account)
                 } else if account.provider == .antigravity {
                     AntigravityQuotaCard(account: account)
                 } else if account.provider == .codex {
@@ -1957,6 +1997,10 @@ private struct ProviderAccountCard: View {
             WorkBuddyCard(account: account, showsOwnBubble: false)
         } else if account.provider == .qoderCN {
             QoderCNCard(account: account, showsOwnBubble: false)
+        } else if account.provider == .minimaxCode {
+            MiniMaxCodeCard(account: account, showsOwnBubble: false)
+        } else if account.provider == .aStudio {
+            AStudioCard(account: account, showsOwnBubble: false)
         } else if account.provider == .antigravity {
             AntigravityQuotaCard(account: account, isPrimary: isPrimary)
         } else if account.provider == .codex {
@@ -1997,6 +2041,39 @@ private enum AccountHoverMessage {
                 return LanguageManager.tr("签到失败：%@", arguments: [error])
             }
             return manager.checkinBlocked[account.id]
+        case .minimaxCode:
+            let manager = MiniMaxAccountManager.shared
+            var messages: [String] = []
+            if let error = manager.checkinErrors[account.id] {
+                messages.append(LanguageManager.tr("签到失败：%@", arguments: [error]))
+            }
+            if let blocked = manager.checkinBlocked[account.id] {
+                messages.append(blocked)
+            }
+            // 到期提醒只覆盖最近 7 天内到期的积分，超过 7 天不打扰
+            if let credits = manager.credits[account.id],
+               credits.isExpiringSoon,
+               let expiryText = credits.expiringText {
+                let amount = "\(Int(floor(credits.expiringCredits)))"
+                messages.append(LanguageManager.tr("%1$@ 积分将于 %2$@ 到期", arguments: [amount, expiryText]))
+            }
+            return messages.isEmpty ? nil : messages.joined(separator: "\n")
+        case .aStudio:
+            let manager = AStudioAccountManager.shared
+            var messages: [String] = []
+            if let error = manager.checkinErrors[account.id] {
+                messages.append(LanguageManager.tr("签到失败：%@", arguments: [error]))
+            }
+            if let blocked = manager.checkinBlocked[account.id] {
+                messages.append(blocked)
+            }
+            if let credits = manager.credits[account.id],
+               credits.isExpiringSoon,
+               let expiryText = credits.expiringText {
+                let amount = "\(Int(floor(credits.expiringCredits)))"
+                messages.append(LanguageManager.tr("%1$@ 积分将于 %2$@ 到期", arguments: [amount, expiryText]))
+            }
+            return messages.isEmpty ? nil : messages.joined(separator: "\n")
         default:
             return nil
         }
@@ -2283,6 +2360,12 @@ private struct ProviderFoldCard: View {
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .qoderCN:
             let total = accounts.reduce(0.0) { $0 + (QoderAccountManager.shared.credits[$1.id]?.remaining ?? 0) }
+            summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
+        case .minimaxCode:
+            let total = accounts.reduce(0.0) { $0 + (MiniMaxAccountManager.shared.credits[$1.id]?.remaining ?? 0) }
+            summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
+        case .aStudio:
+            let total = accounts.reduce(0.0) { $0 + (AStudioAccountManager.shared.credits[$1.id]?.remaining ?? 0) }
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .deepseek:
             let balances = accounts.compactMap { model.accountBalances[$0.id] }
@@ -2810,6 +2893,243 @@ private struct QoderCNCard: View {
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
+    }
+}
+
+// MARK: - MiniMax Code 积分卡片
+
+/// MiniMax Code 积分卡：单行布局，与 Qoder CN 卡同构。
+/// [logo] 账号名 [签到状态标] .... [积分数字] [启动按钮]
+private struct MiniMaxCodeCard: View {
+    let account: KimiAccount
+    /// 单账号形态下由卡片自己画悬停气泡；放进多账号列表时关闭，交给列表层绘制
+    var showsOwnBubble = true
+
+    @StateObject private var manager = MiniMaxAccountManager.shared
+    @StateObject private var model = KimiCodeBarModel.shared
+    @StateObject private var languageManager = LanguageManager.shared
+
+    @State private var isHoveredLaunch = false
+    @State private var isHoveredCard = false
+
+    private var credits: MiniMaxCredits? { manager.credits[account.id] }
+    private var error: String? { manager.errors[account.id] }
+    /// 签到失败（API 问题）：橙色三角警示
+    private var checkinError: String? {
+        manager.checkinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
+    }
+    /// 服务端未下发签到资格：灰色信息标，非故障
+    private var checkinBlocked: String? { manager.checkinBlocked[account.id] }
+
+    private var bubbleMessage: String? {
+        AccountHoverMessage.make(for: account)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(AccountProvider.minimaxCode.logoImageName)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 16, height: 16)
+
+            Text(model.displayName(for: account))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.kimiTextSecondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+
+            // 签到状态标：API 失败橙色三角；无签到资格灰色信息标；未探测 / 进行中 / 已领不显示
+            if checkinError != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            } else if checkinBlocked != nil {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextTertiary)
+            }
+
+            Spacer(minLength: 8)
+
+            if manager.loadingIDs.contains(account.id) && credits == nil {
+                LoadingRing().frame(width: 12, height: 12)
+            } else if let credits {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.kimiTextSecondary)
+                    Text(credits.remainingText)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.kimiTextPrimary)
+                    LText("积分")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.kimiTextSecondary)
+                }
+
+                // 启动按钮：设为主账号并拉起客户端（切换由客户端自身登录流程完成）
+                Button(action: {
+                    model.setPrimaryAccount(account.id)
+                    model.launchMiniMaxCode()
+                }) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isHoveredLaunch ? .kimiTextPrimary : .kimiTextSecondary)
+                        .frame(width: 22, height: 22)
+                        .background(isHoveredLaunch ? Color.kimiTextPrimary.opacity(0.14) : Color.kimiTextPrimary.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .onHover { isHoveredLaunch = $0 }
+                .help(languageManager.tr("启动 MiniMax Code"))
+            } else if let error {
+                Text("--")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.kimiTextTertiary)
+                    .help(error)
+            } else {
+                Text("--")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.kimiTextTertiary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.kimiCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
+        }
+        // 仅单账号形态由卡片自己画气泡；多账号形态关闭，改由列表层统一绘制
+        .overlay(alignment: .topTrailing) {
+            if showsOwnBubble, isHoveredCard, let message = bubbleMessage {
+                CheckinInfoBubble(message: message)
+                    .frame(height: 40, alignment: .bottomTrailing)
+                    .offset(x: -8, y: -44)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .zIndex(isHoveredCard ? 1 : 0)
+    }
+}
+
+// MARK: - AStudio 积分卡片
+
+/// AStudio 积分卡：单行布局，与 Qoder CN / MiniMax Code 卡同构。
+/// [logo] 账号名 [签到状态标] .... [积分数字] [启动按钮]
+private struct AStudioCard: View {
+    let account: KimiAccount
+    /// 单账号形态下由卡片自己画悬停气泡；放进多账号列表时关闭，交给列表层绘制
+    var showsOwnBubble = true
+
+    @StateObject private var manager = AStudioAccountManager.shared
+    @StateObject private var model = KimiCodeBarModel.shared
+    @StateObject private var languageManager = LanguageManager.shared
+
+    @State private var isHoveredLaunch = false
+    @State private var isHoveredCard = false
+
+    private var credits: AStudioCredits? { manager.credits[account.id] }
+    private var error: String? { manager.errors[account.id] }
+    /// 签到失败（API 问题）：橙色三角警示
+    private var checkinError: String? {
+        manager.checkinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
+    }
+    /// 服务端未启用每日登录活动：灰色信息标，非故障
+    private var checkinBlocked: String? { manager.checkinBlocked[account.id] }
+
+    private var bubbleMessage: String? {
+        AccountHoverMessage.make(for: account)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(AccountProvider.aStudio.logoImageName)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 16, height: 16)
+
+            Text(model.displayName(for: account))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.kimiTextSecondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+
+            if checkinError != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            } else if checkinBlocked != nil {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextTertiary)
+            }
+
+            Spacer(minLength: 8)
+
+            if manager.loadingIDs.contains(account.id) && credits == nil {
+                LoadingRing().frame(width: 12, height: 12)
+            } else if let credits {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.kimiTextSecondary)
+                    Text(credits.remainingText)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.kimiTextPrimary)
+                    LText("积分")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.kimiTextSecondary)
+                }
+
+                Button(action: {
+                    model.setPrimaryAccount(account.id)
+                    model.launchAStudio()
+                }) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isHoveredLaunch ? .kimiTextPrimary : .kimiTextSecondary)
+                        .frame(width: 22, height: 22)
+                        .background(isHoveredLaunch ? Color.kimiTextPrimary.opacity(0.14) : Color.kimiTextPrimary.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .onHover { isHoveredLaunch = $0 }
+                .help(languageManager.tr("启动 AStudio"))
+            } else if let error {
+                Text("--")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.kimiTextTertiary)
+                    .help(error)
+            } else {
+                Text("--")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.kimiTextTertiary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.kimiCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
+        }
+        .overlay(alignment: .topTrailing) {
+            if showsOwnBubble, isHoveredCard, let message = bubbleMessage {
+                CheckinInfoBubble(message: message)
+                    .frame(height: 40, alignment: .bottomTrailing)
+                    .offset(x: -8, y: -44)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .zIndex(isHoveredCard ? 1 : 0)
     }
 }
 
@@ -6781,6 +7101,8 @@ final class KimiCodeBarModel: ObservableObject {
         // 用户一打开面板就会被索要 Mac 密码。
         let hostedProviders = Set(KimiAccountStore.shared.freshAccounts().map(\.provider))
         QoderAccountManager.shared.refresh()
+        MiniMaxAccountManager.shared.refresh()
+        AStudioAccountManager.shared.refresh()
         if hostedProviders.contains(.qoderCN) {
             qoderActiveUID = QoderService.shared.currentActiveUID()
         } else {
@@ -6931,8 +7253,10 @@ final class KimiCodeBarModel: ObservableObject {
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
         accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
 
-        for account in snapshot.accounts where account.provider != .workbuddy && account.provider != .qoderCN {
-            // WorkBuddy / Qoder CN 的 loading / 结果态由各自独立轨道维护
+        for account in snapshot.accounts
+        where account.provider != .workbuddy && account.provider != .qoderCN
+            && account.provider != .minimaxCode && account.provider != .aStudio {
+            // WorkBuddy / Qoder CN / MiniMax Code / AStudio 的 loading / 结果态由各自独立轨道维护
             accountStates[account.id] = .loading
         }
 
@@ -6951,7 +7275,7 @@ final class KimiCodeBarModel: ObservableObject {
                                 token = await self.resolveAccessToken(for: account.id)
                             case .apiKey(let key):
                                 token = key
-                            case .workbuddy, .antigravity, .qoderCN, .codex:
+                            case .workbuddy, .antigravity, .qoderCN, .codex, .minimaxCode, .aStudio:
                                 token = nil
                             }
                             guard let accessToken = token else {
@@ -7020,8 +7344,8 @@ final class KimiCodeBarModel: ObservableObject {
                                 }
                                 return (account.id, nil, error)
                             }
-                        case .workbuddy, .qoderCN:
-                            // WorkBuddy / Qoder CN 账号由各自独立刷新轨道处理
+                        case .workbuddy, .qoderCN, .minimaxCode, .aStudio:
+                            // WorkBuddy / Qoder CN / MiniMax Code / AStudio 账号由各自独立刷新轨道处理
                             return (account.id, nil, nil)
                         }
                     }
@@ -7033,10 +7357,11 @@ final class KimiCodeBarModel: ObservableObject {
 
             await MainActor.run {
                 for (id, result, error) in results {
-                    // WorkBuddy 账号由 refreshWorkBuddyAccounts() 独立处理积分和状态，
+                    // WorkBuddy 等账号由各自独立刷新轨道处理积分和状态，
                     // 此处跳过避免 (nil, nil) 被误判为 unauthorized（"登录失效"）
                     if let account = self.accounts.first(where: { $0.id == id }),
-                       account.provider == .workbuddy || account.provider == .qoderCN {
+                       account.provider == .workbuddy || account.provider == .qoderCN
+                        || account.provider == .minimaxCode || account.provider == .aStudio {
                         continue
                     }
                     if let result {
@@ -7147,6 +7472,20 @@ final class KimiCodeBarModel: ObservableObject {
         case .qoderCN:
             quota = nil
             if let credits = QoderAccountManager.shared.credits[primaryID] {
+                text = credits.remainingText
+            } else {
+                text = "--"
+            }
+        case .minimaxCode:
+            quota = nil
+            if let credits = MiniMaxAccountManager.shared.credits[primaryID] {
+                text = credits.remainingText
+            } else {
+                text = "--"
+            }
+        case .aStudio:
+            quota = nil
+            if let credits = AStudioAccountManager.shared.credits[primaryID] {
                 text = credits.remainingText
             } else {
                 text = "--"
@@ -7468,6 +7807,10 @@ final class KimiCodeBarModel: ObservableObject {
             return LanguageManager.tr("Qoder CN 账号请使用读取本机方式添加")
         case .codex:
             return LanguageManager.tr("ChatGPT 账号请使用读取本机方式添加")
+        case .minimaxCode:
+            return LanguageManager.tr("MiniMax Code 账号请使用读取本机方式添加")
+        case .aStudio:
+            return LanguageManager.tr("AStudio 账号请使用读取本机方式添加")
         }
     }
 
@@ -7519,6 +7862,10 @@ final class KimiCodeBarModel: ObservableObject {
             return LanguageManager.tr("Qoder CN 凭据由客户端管理，请重新读取本机登录态")
         case .codex:
             return LanguageManager.tr("ChatGPT 凭据由 Codex CLI 管理，请重新读取本机登录态")
+        case .minimaxCode:
+            return LanguageManager.tr("MiniMax Code 凭据由客户端管理，请重新读取本机登录态")
+        case .aStudio:
+            return LanguageManager.tr("AStudio 凭据由客户端管理，请重新读取本机登录态")
         }
     }
 
@@ -7558,6 +7905,12 @@ final class KimiCodeBarModel: ObservableObject {
         }
         if account.provider == .codex, let cred = account.codexCredential {
             return cred.email ?? "ChatGPT"
+        }
+        if account.provider == .minimaxCode {
+            return "MiniMax Code"
+        }
+        if account.provider == .aStudio {
+            return "AStudio"
         }
         let index = accounts.firstIndex(where: { $0.id == account.id }) ?? 0
         return LanguageManager.tr("账号 %1$d", arguments: [index + 1])
@@ -7759,6 +8112,10 @@ final class KimiCodeBarModel: ObservableObject {
             return accountWorkBuddyCredits[account.id]?.remaining
         case .qoderCN:
             return QoderAccountManager.shared.credits[account.id]?.remaining
+        case .minimaxCode:
+            return MiniMaxAccountManager.shared.credits[account.id]?.remaining
+        case .aStudio:
+            return AStudioAccountManager.shared.credits[account.id]?.remaining
         default:
             return nil
         }
@@ -7859,6 +8216,94 @@ final class KimiCodeBarModel: ObservableObject {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// 从 MiniMax Code 客户端导入当前登录账号（Shared MCode OAuth 凭据）。
+    /// 已添加过则更新凭证（token 可能已被客户端轮换），保留签到日期。
+    func addMiniMaxCodeAccount() async -> String? {
+        do {
+            let imported = try await MiniMaxService.shared.importCurrentAccount()
+            let store = KimiAccountStore.shared
+            var credential = imported.credential
+            if let existing = store.snapshot.accounts.first(where: {
+                $0.provider == .minimaxCode && $0.accountIdentifier == imported.profile.accountKey
+            }) {
+                credential.lastCheckinDate = existing.miniMaxCredential?.lastCheckinDate
+                store.updateMiniMaxCredential(id: existing.id, credential: credential)
+                store.setAlias(id: existing.id, alias: imported.profile.displayName)
+            } else {
+                store.addAccount(KimiAccount(
+                    id: UUID(),
+                    alias: imported.profile.displayName,
+                    provider: .minimaxCode,
+                    credential: .minimaxCode(credential),
+                    accountIdentifier: imported.profile.accountKey
+                ))
+            }
+            store.ensurePrimaryAccount()
+            let snapshot = store.snapshot
+            accounts = snapshot.accounts
+            primaryAccountID = snapshot.primaryAccountID
+            refresh(showsLoading: false)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// 从 AStudio 客户端导入当前登录账号（会话 Cookie 三件套）。
+    /// 已添加过则更新凭证（客户端可能已刷新会话），保留签到日期。
+    func addAStudioAccount() async -> String? {
+        do {
+            let imported = try await AStudioService.shared.importCurrentAccount()
+            let store = KimiAccountStore.shared
+            var credential = imported.credential
+            if let existing = store.snapshot.accounts.first(where: {
+                $0.provider == .aStudio && $0.accountIdentifier == imported.profile.accountId
+            }) {
+                credential.lastCheckinDate = existing.aStudioCredential?.lastCheckinDate
+                store.updateAStudioCredential(id: existing.id, credential: credential)
+                store.setAlias(id: existing.id, alias: imported.profile.displayName)
+            } else {
+                store.addAccount(KimiAccount(
+                    id: UUID(),
+                    alias: imported.profile.displayName,
+                    provider: .aStudio,
+                    credential: .aStudio(credential),
+                    accountIdentifier: imported.profile.accountId
+                ))
+            }
+            store.ensurePrimaryAccount()
+            let snapshot = store.snapshot
+            accounts = snapshot.accounts
+            primaryAccountID = snapshot.primaryAccountID
+            refresh(showsLoading: false)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// 拉起 MiniMax Code 客户端。
+    /// 不做账号切换：MiniMax 桌面端的多账号切换走自身 OAuth 登录流程，
+    /// 外部改写 auth.json 会在 refresh token 轮换下把客户端登录态搞坏。
+    func launchMiniMaxCode() {
+        let url = URL(fileURLWithPath: "/Applications/MiniMax Code.app")
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.environment = ["ELECTRON_RUN_AS_NODE": "", "NODE_OPTIONS": ""]
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    /// 拉起 AStudio 客户端。
+    /// 不做账号切换：AStudio 桌面端的多账号切换走自身登录流程（短信 / 扫码），
+    /// 外部改写 astron-session.json 会破坏客户端会话状态。
+    func launchAStudio() {
+        let url = URL(fileURLWithPath: "/Applications/AStudio.app")
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.environment = ["ELECTRON_RUN_AS_NODE": "", "NODE_OPTIONS": ""]
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
     /// 切换到指定 WorkBuddy 账号并启动客户端。
