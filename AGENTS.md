@@ -13,6 +13,45 @@
 
 > 案例：主题切换不要对 `MenuBarExtra` 内容视图使用 `.preferredColorScheme()`，这会触发 SwiftUI 运行时警告 `Publishing changes from within view updates is not allowed`。应通过 `NSApplication.shared.appearance` 控制应用整体外观，让 `NSColor` 动态配色自动适配。
 
+## 渠道图标规范
+
+新增渠道 / 服务平台时，面板与设置页显示的品牌图标按以下顺序取材：
+
+1. **优先取该平台官网的官方图标**，不要自己手绘近似图形。官网必然提供 favicon / apple-touch-icon / logo 资源：
+   - 先抓首页 HTML 里的 `<link rel="icon" | "shortcut icon" | "apple-touch-icon" href="...">`，这些是官方明确声明的图标资源。
+   - 常见兜底路径：`/favicon.ico`、`/apple-touch-icon.png`、`/assets/logo/*.png`。
+2. **深浅模式都要可见**：纯黑 / 纯白单色图标在深色或浅色面板上会看不见，优先挑彩色渐变或带底色的版本（如 `apple-touch-icon`）。挑不到时再考虑给单色图标加品牌色底板。
+3. **必须做圆角处理**：官网图标多为直角矩形，直接用会与本 App 的圆角卡片语言冲突，显得生硬。处理方式见下方脚本。
+4. 落到 `macOS/KimiCodeBar/Assets.xcassets/<provider>-logo.imageset/`，文件名统一 `<provider>-logo.png`，`Contents.json` 用 1x/2x/3x 三档（只提供 1x 文件即可，Xcode 自动放大）。
+
+> 案例：MiniMax Code 首版用手绘近似图形，观感粗糙；AStudio 的星星图形与「积分」语义混淆。均已换成官网图标（`agent.minimax.cn/assets/logo/apple-touch_v2.png`、`agent.xfyun.cn/agentbuilder/agent-icon.ico`）。
+
+### 图标处理脚本（下载 + 转 PNG + 圆角）
+
+ICO 格式 Xcode 不直接支持，需先转 PNG；直角图标统一加圆角（半径约为边长的 22%，对齐 iOS 图标观感）：
+
+```bash
+# 1. 下载（先用 curl -s <首页> | grep -oiE '<link[^>]*icon[^>]*>' 找官方声明的地址）
+curl -sL -o /tmp/raw-icon "<图标 URL>"
+
+# 2. 转 PNG + 缩放到 256（sips 为 macOS 自带）
+sips -s format png -z 256 256 /tmp/raw-icon --out /tmp/icon-256.png
+
+# 3. 加圆角（保留透明通道，四角裁成圆弧）
+python3 - <<'PY'
+from PIL import Image, ImageDraw
+src, dst, size, ratio = '/tmp/icon-256.png', '<imageset>/<provider>-logo.png', 256, 0.22
+im = Image.open(src).convert('RGBA').resize((size, size), Image.LANCZOS)
+mask = Image.new('L', (size * 4, size * 4), 0)          # 4 倍超采样抗锯齿
+ImageDraw.Draw(mask).rounded_rectangle(
+    (0, 0, size * 4 - 1, size * 4 - 1), radius=int(size * 4 * ratio), fill=255)
+im.putalpha(mask.resize((size, size), Image.LANCZOS))
+im.save(dst)
+PY
+```
+
+处理后用 `Read` 工具看一眼成品确认圆角与底色符合预期，再接入 `AccountProvider.logoImageName`。
+
 ## Kimi CLI 命令参考
 
 涉及 `kimi` 命令的改动前，必须先查阅官方文档确认命令的真实行为与参数，不要凭猜测实现：
