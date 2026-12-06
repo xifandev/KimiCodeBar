@@ -296,12 +296,15 @@ final class MiniMaxService {
 
         // query 顺序必须与客户端一致（yy 签名覆盖完整 query 串）：
         // 设备参数按 deviceParamOrder 排列 → 业务参数（如 timezone_id）→ client=desktop
+        // 注意 unix 已由 deviceParamOrder 消费，这里必须排除，否则 query 里会出现两个 unix，
+        // 服务端按自身参数表重算 yy 签名时会对不上。
         var params = query
         params["unix"] = String(nowMs)
         var ordered: [(String, String)] = []
         for key in Self.deviceParamOrder {
             if key == "unix" {
                 ordered.append((key, String(nowMs)))
+                params.removeValue(forKey: key)
             } else if let value = params[key] {
                 ordered.append((key, value))
                 params.removeValue(forKey: key)
@@ -584,10 +587,10 @@ final class MiniMaxService {
             guard code == 0 else {
                 return .failed(message.isEmpty ? "code \(code)" : message)
             }
-            guard let data = response.json?["data"] as? [String: Any] else {
+            guard let json = response.json else {
                 return .failed(LanguageManager.tr("响应解析失败"))
             }
-            return .success(parseCredits(data))
+            return .success(parseCredits(json))
         } catch MiniMaxError.unauthorized {
             if let refreshed = await refreshCredential(cred) {
                 return await fetchCreditsOnce(credential: refreshed)
@@ -608,10 +611,10 @@ final class MiniMaxService {
                 credential: credential
             )
             let (code, _) = businessCode(response.json)
-            guard code == 0, let data = response.json?["data"] as? [String: Any] else {
+            guard code == 0, let json = response.json else {
                 return .unauthorized
             }
-            return .success(parseCredits(data))
+            return .success(parseCredits(json))
         } catch {
             return .unauthorized
         }
@@ -619,15 +622,20 @@ final class MiniMaxService {
 
     /// 解析积分详情（实测结构，2026-12 校验）：
     /// ```
-    /// { "details": [ { "credit_type": 2, "granted_amount": "400.00",
+    /// { "base_resp": { "status_code": 0 },
+    ///   "details": [ { "credit_type": 2, "granted_amount": "400.00",
     ///                  "remaining_amount": "396.16", "consumed_amount": "3.84",
     ///                  "granted_at_ms": 1796540020121, "expire_at_ms": 1799078400000 } ],
     ///   "total_count": 1 }
     /// ```
+    /// ⚠️ 与 signin/status 不同：**details 直接在顶层，没有 `data` 包装**。
+    /// 这里两种结构都兼容，避免服务端改版时整体失效。
     /// - 余额 = 各条明细 remaining_amount 之和（**字符串**数值，签到奖励入此桶）
     /// - 到期时间 = 最近一条未过期明细的 expire_at_ms（**毫秒**时间戳，30 天滚动窗口）
-    /// - 兼容旧字段名与顶层汇总字段，避免服务端改版时整体失效
-    private func parseCredits(_ data: [String: Any]) -> MiniMaxCredits {
+    private func parseCredits(_ json: [String: Any]) -> MiniMaxCredits {
+        // 兼容顶层直出与 data 包装两种结构
+        let data = (json["data"] as? [String: Any]) ?? json
+
         let details = (data["details"] as? [[String: Any]])
             ?? (data["items"] as? [[String: Any]])
             ?? []
