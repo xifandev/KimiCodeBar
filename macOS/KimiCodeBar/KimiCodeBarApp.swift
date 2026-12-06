@@ -1190,7 +1190,7 @@ struct KimiMenu: View {
         case .qoderCN:
             ActionButton(
                 title: languageManager.tr("控制台"),
-                textIcon: "Q",
+                imageIcon: AccountProvider.qoderCN.logoImageName,
                 action: {
                     dismissMenuBarPanel()
                     NSWorkspace.shared.open(QoderService.consoleURL)
@@ -2291,20 +2291,11 @@ private struct ProviderFoldCard: View {
             }
         } label: {
             HStack(spacing: 10) {
-                // Qoder CN 无 asset logo（logoImageName 返回 SF Symbol 名），与设置页头像保持同一特判
-                if provider == .qoderCN {
-                    Image(systemName: "q.circle.fill")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .foregroundStyle(Color(red: 0.30, green: 0.52, blue: 0.91))
-                        .frame(width: 20, height: 20)
-                } else {
-                    Image(provider.logoImageName)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 20, height: 20)
-                }
+                Image(provider.logoImageName)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(provider.displayName)
@@ -2783,9 +2774,11 @@ private struct QoderCNCard: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "q.circle.fill")
-                .font(.system(size: 16))
-                .foregroundStyle(Color(red: 0.30, green: 0.52, blue: 0.91))
+            Image(AccountProvider.qoderCN.logoImageName)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 16, height: 16)
 
             Text(model.displayName(for: account))
                 .font(.system(size: 13, weight: .semibold))

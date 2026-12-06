@@ -106,20 +106,11 @@ struct AccountsSettingsView: View {
             }
         } label: {
             HStack(spacing: 10) {
-                // Qoder CN 无 asset logo，与账号行头像保持同一特判
-                if section.provider == .qoderCN {
-                    Image(systemName: "q.circle.fill")
+                Image(section.provider.logoImageName)
                     .resizable()
+                    .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .foregroundStyle(Color(red: 0.30, green: 0.52, blue: 0.91))
                     .frame(width: 20, height: 20)
-                } else {
-                    Image(section.provider.logoImageName)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 20, height: 20)
-                }
 
                 Text(section.provider.displayName)
                     .font(.system(size: 13, weight: .semibold))
@@ -579,17 +570,10 @@ private struct AddAccountSheet: View {
 
     @ViewBuilder
     private func providerLogo(_ provider: AccountProvider) -> some View {
-        if provider == .qoderCN {
-            Image(systemName: "q.circle.fill")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .foregroundStyle(Color(red: 0.30, green: 0.52, blue: 0.91))
-        } else {
-            Image(provider.logoImageName)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-        }
+        Image(provider.logoImageName)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
     }
 
     // MARK: Kimi 方式处理
@@ -1185,19 +1169,11 @@ private struct AccountRow: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(avatarBackground)
 
-            if provider == .qoderCN {
-                Image(systemName: "q.circle.fill")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .foregroundStyle(Color(red: 0.30, green: 0.52, blue: 0.91))
-                    .padding(5)
-            } else {
-                Image(provider.logoImageName)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .padding(5)
-            }
+            Image(provider.logoImageName)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .padding(5)
         }
         .frame(width: 28, height: 28)
     }
