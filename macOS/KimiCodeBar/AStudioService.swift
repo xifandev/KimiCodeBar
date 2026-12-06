@@ -262,8 +262,14 @@ final class AStudioService {
             }
             throw AStudioError.serverError(message)
         }
-        if !allowsNullData, json["data"] == nil || json["data"] is NSNull {
-            throw AStudioError.invalidResponse
+        // 空数组是合法响应（今日已领完 / 无待领取弹窗），不能当失败处理
+        if !allowsNullData {
+            if let raw = json["data"], raw is NSNull {
+                throw AStudioError.invalidResponse
+            }
+            if json["data"] == nil {
+                throw AStudioError.invalidResponse
+            }
         }
         return json
     }
@@ -276,7 +282,13 @@ final class AStudioService {
         let tier: String
     }
 
-    /// 读套餐配置：dailyLoginEnabled 仅布尔 false 视为活动关闭，非布尔值继续探测
+    /// 读套餐配置：dailyLoginEnabled 仅布尔 false 视为活动关闭，非布尔值继续探测。
+    /// 实测结构（2026-12 校验）：
+    /// ```
+    /// { "dailyLoginEnabled": true, "dailyLoginValidDays": 31,
+    ///   "plans": [ { "planCode": "TRIAL", "planName": "体验版", "dailyLoginPoints": 100 }, ... ] }
+    /// ```
+    /// dailyLoginPoints 在 plans[] 里（按档位），不在顶层；套餐名同样取自 plans。
     private func fetchPlanConfig(credential: AStudioCredential) async throws -> PlanConfig {
         let json = try await perform(path: "membership/plan-config", method: "GET", credential: credential)
         let data = json["data"] as? [String: Any] ?? [:]
@@ -289,10 +301,21 @@ final class AStudioService {
         } else {
             enabled = true  // 非布尔值不视为关闭
         }
+        // 档位额度从 plans[] 取；顶层字段仅作旧版兜底
+        var dailyPoints = numericValue(data, keys: ["dailyLoginPoints", "daily_login_points"]) ?? 0
+        var tier = (data["planName"] as? String) ?? (data["plan_name"] as? String) ?? ""
+        if let plans = data["plans"] as? [[String: Any]] {
+            // 无法从账号面拿到当前档位时，取额度最小的一档（体验版）作为保守展示
+            let points = plans.compactMap { numericValue($0, keys: ["dailyLoginPoints"]) }
+            if dailyPoints == 0, let minimum = points.min() { dailyPoints = minimum }
+            if tier.isEmpty {
+                tier = (plans.first?["planName"] as? String) ?? ""
+            }
+        }
         return PlanConfig(
             dailyLoginEnabled: enabled,
-            dailyLoginPoints: numericValue(data, keys: ["dailyLoginPoints", "daily_login_points"]) ?? 0,
-            tier: (data["planName"] as? String) ?? (data["plan_name"] as? String) ?? ""
+            dailyLoginPoints: dailyPoints,
+            tier: tier
         )
     }
 
@@ -305,33 +328,39 @@ final class AStudioService {
         let expiringCredits: Double
     }
 
-    /// 读双积分池余额（totalBalance 通用池 + sparkTotalBalance 星火池，两池独立）
+    /// 读双积分池余额（totalBalance 通用池 + sparkTotalBalance 星火池，两池独立）。
+    /// 实测结构（2026-12 校验）：
+    /// ```
+    /// { "totalAmount": 1100, "totalBalance": 1099,
+    ///   "activityTotal": 1100, "activityBalance": 1099,
+    ///   "activityNextExpireTime": "2027-01-06T15:04:42",
+    ///   "sparkTotalBalance": 0, ... }
+    /// ```
+    /// 每日登录积分入 activity 桶，到期时间在 activityNextExpireTime（ISO8601 无时区，按北京时间）。
     private func fetchBalance(credential: AStudioCredential) async throws -> BalanceSnapshot {
         let json = try await perform(path: "points/balance", method: "GET", credential: credential)
         let data = json["data"] as? [String: Any] ?? [:]
-        var expiryDate: Date?
-        var expiringCredits: Double = 0
-        // 明细里找最近一笔未到期的每日登录积分（31 天窗口）
-        for listKey in ["details", "items", "list", "records"] {
-            guard let list = data[listKey] as? [[String: Any]] else { continue }
-            for item in list {
-                let amount = numericValue(item, keys: ["points", "amount", "balance"]) ?? 0
-                guard amount > 0 else { continue }
-                guard let expiry = parseDate(
-                    item["expire_time"] ?? item["expireTime"] ?? item["expire_at"]
-                        ?? item["expireAt"] ?? item["valid_until"] ?? item["validUntil"]
-                ), expiry > Date() else { continue }
-                if expiryDate == nil || expiry < expiryDate! {
-                    expiryDate = expiry
-                    expiringCredits = amount
-                }
-            }
-            if expiryDate != nil { break }
+
+        // 到期时间：优先取 activity 桶（每日登录积分所在），其次任意一个非空桶
+        let expiry = parseDate(data["activityNextExpireTime"])
+            ?? parseDate(data["memberNextExpireTime"])
+            ?? parseDate(data["buyNextExpireTime"])
+        // 临期数量取对应桶的余额
+        let expiringCredits: Double
+        if parseDate(data["activityNextExpireTime"]) != nil {
+            expiringCredits = numericValue(data, keys: ["activityBalance"]) ?? 0
+        } else if parseDate(data["memberNextExpireTime"]) != nil {
+            expiringCredits = numericValue(data, keys: ["memberBalance"]) ?? 0
+        } else if parseDate(data["buyNextExpireTime"]) != nil {
+            expiringCredits = numericValue(data, keys: ["buyBalance"]) ?? 0
+        } else {
+            expiringCredits = 0
         }
+
         return BalanceSnapshot(
             total: numericValue(data, keys: ["totalBalance", "total_balance"]) ?? 0,
             spark: numericValue(data, keys: ["sparkTotalBalance", "spark_total_balance"]) ?? 0,
-            expiryDate: expiryDate,
+            expiryDate: expiry,
             expiringCredits: expiringCredits
         )
     }
@@ -507,8 +536,11 @@ final class AStudioService {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         for format in [
-            "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ",
-            "yyyy-MM-dd'T'HH:mm:ss.SSSZ", "yyyy-MM-dd",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ss",      // 服务端返回无时区后缀的 ISO8601（按北京时间）
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+            "yyyy-MM-dd",
         ] {
             formatter.dateFormat = format
             if let date = formatter.date(from: text) { return date }

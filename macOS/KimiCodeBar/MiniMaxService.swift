@@ -617,44 +617,58 @@ final class MiniMaxService {
         }
     }
 
-    /// 解析积分详情。服务端结构未公开，按「已知字段优先 + 数值兜底」宽松解析：
-    /// - 余额取 balance / points / credit / remaining / available 之一
-    /// - 到期时间取 expire / expireTime / expire_at / validUntil 之一（30 天滚动窗口）
+    /// 解析积分详情（实测结构，2026-12 校验）：
+    /// ```
+    /// { "details": [ { "credit_type": 2, "granted_amount": "400.00",
+    ///                  "remaining_amount": "396.16", "consumed_amount": "3.84",
+    ///                  "granted_at_ms": 1796540020121, "expire_at_ms": 1799078400000 } ],
+    ///   "total_count": 1 }
+    /// ```
+    /// - 余额 = 各条明细 remaining_amount 之和（**字符串**数值，签到奖励入此桶）
+    /// - 到期时间 = 最近一条未过期明细的 expire_at_ms（**毫秒**时间戳，30 天滚动窗口）
+    /// - 兼容旧字段名与顶层汇总字段，避免服务端改版时整体失效
     private func parseCredits(_ data: [String: Any]) -> MiniMaxCredits {
-        let remaining = numericValue(data, keys: [
-            "balance", "total_balance", "totalBalance", "points", "credit",
-            "credits", "remaining", "available", "amount",
-        ]) ?? 0
+        let details = (data["details"] as? [[String: Any]])
+            ?? (data["items"] as? [[String: Any]])
+            ?? []
 
+        var remaining: Double = 0
         var expiryDate: Date?
         var expiringCredits: Double = 0
-        // 优先从明细列表里找最近一笔未到期的积分
-        for listKey in ["details", "items", "list", "records", "credits"] {
-            guard let list = data[listKey] as? [[String: Any]] else { continue }
-            for item in list {
-                let amount = numericValue(item, keys: ["points", "amount", "balance", "credit"]) ?? 0
-                guard amount > 0 else { continue }
-                guard let expiry = parseDate(
-                    item["expire_time"] ?? item["expireTime"] ?? item["expire_at"]
-                        ?? item["expireAt"] ?? item["valid_until"] ?? item["validUntil"]
-                        ?? item["expire"] ?? item["expired_at"]
-                ), expiry > Date() else { continue }
-                if expiryDate == nil || expiry < expiryDate! {
-                    expiryDate = expiry
-                    expiringCredits = amount
-                }
+
+        for item in details {
+            let itemRemaining = numericValue(item, keys: [
+                "remaining_amount", "remainingAmount", "remain_amount",
+                "remaining", "available", "balance",
+            ]) ?? 0
+            remaining += itemRemaining
+
+            guard itemRemaining > 0 else { continue }
+            guard let expiry = parseDate(
+                item["expire_at_ms"] ?? item["expireAtMs"]
+                    ?? item["expire_time"] ?? item["expireTime"] ?? item["expire_at"]
+                    ?? item["expireAt"] ?? item["valid_until"] ?? item["validUntil"]
+            ), expiry > Date() else { continue }
+            if expiryDate == nil || expiry < expiryDate! {
+                expiryDate = expiry
+                expiringCredits = itemRemaining
             }
-            if expiryDate != nil { break }
         }
-        // 列表里没有时退到顶层到期时间
-        if expiryDate == nil,
-           let expiry = parseDate(
-               data["expire_time"] ?? data["expireTime"] ?? data["expire_at"]
-                   ?? data["expireAt"] ?? data["valid_until"] ?? data["validUntil"]
-                   ?? data["expire"] ?? data["expired_at"]
-           ), expiry > Date() {
-            expiryDate = expiry
-            expiringCredits = remaining
+
+        // 明细为空时退到顶层汇总字段
+        if details.isEmpty {
+            remaining = numericValue(data, keys: [
+                "balance", "total_balance", "totalBalance", "remaining",
+                "available", "points", "credit", "credits", "amount",
+            ]) ?? 0
+            if let expiry = parseDate(
+                data["expire_at_ms"] ?? data["expireAtMs"]
+                    ?? data["expire_time"] ?? data["expireTime"] ?? data["expire_at"]
+                    ?? data["expireAt"] ?? data["valid_until"] ?? data["validUntil"]
+            ), expiry > Date() {
+                expiryDate = expiry
+                expiringCredits = remaining
+            }
         }
 
         let tier = (data["plan_name"] as? String)
