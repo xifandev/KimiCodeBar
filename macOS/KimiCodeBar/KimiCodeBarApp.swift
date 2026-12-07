@@ -1152,6 +1152,13 @@ private struct DevBubbleArrow: Shape {
 }
 #endif
 
+private struct PanelContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct KimiMenu: View {
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
@@ -1159,6 +1166,8 @@ struct KimiMenu: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHoveredUpdateLog = false
     @State private var isMenuVisible = false
+    /// 面板内容实测高度（含 16pt 外边距），用于把剩余高度动态分给展开中的卡包。
+    @State private var panelContentHeight: CGFloat = 0
     #if DEBUG
     @State private var isHoveredDevLogo = false
     #endif
@@ -1168,6 +1177,12 @@ struct KimiMenu: View {
 
     private let consoleURL = URL(string: "https://www.kimi.com/code/console")!
     private let githubURL = URL(string: "https://github.com/xifandev/KimiCodeBar")!
+
+    /// 面板总高度硬上限：沿用屏幕可用高度的 85%，小屏也保留基础可用高度。
+    private var panelMaxHeight: CGFloat {
+        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 900
+        return min(visibleHeight, max(320, visibleHeight * 0.85))
+    }
 
     /// CLI 版本行显示条件：用户开启，或（启用检查更新且）检测到 CLI 新版本时强制显示（无视隐藏设置）。
     /// 加 enableKimiCLIUpdateCheck 守卫：关闭检查更新后，即便磁盘缓存里有新版本号，也不强制冒出版本行。
@@ -1307,7 +1322,10 @@ struct KimiMenu: View {
             // 用量卡片
             VStack(spacing: 12) {
                 // 账号配额区：单账号直接出大卡片，多账号每账号一张紧凑卡片（内部左右双列压缩布局）
-                AccountQuotaListView()
+                AccountQuotaListView(
+                    panelContentHeight: panelContentHeight,
+                    panelMaxHeight: panelMaxHeight
+                )
 
                 // 本机消耗量卡片：扫描本地会话记录（wire.jsonl usage.record）得出 Token 消耗。
                 // Kimi Code CLI 本身可以调用其他模型（如 DeepSeek），本地会话记录跟当前主账号是哪个平台无关，
@@ -1431,8 +1449,19 @@ struct KimiMenu: View {
         }
         #endif
         .padding(16)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: PanelContentHeightKey.self, value: proxy.size.height)
+            }
+        )
         .frame(width: 340)
+        .frame(maxHeight: panelMaxHeight)
         .background(Color.kimiPanelBackground)
+        .onPreferenceChange(PanelContentHeightKey.self) { height in
+            if abs(panelContentHeight - height) > 0.5 {
+                panelContentHeight = height
+            }
+        }
         .overlay {
             if !model.hasCredential {
                 LoginOverlayView(isMenuVisible: isMenuVisible)
@@ -1890,6 +1919,10 @@ struct BoosterWalletCard: View {
 struct AccountQuotaListView: View {
     @StateObject private var model = KimiCodeBarModel.shared
 
+    /// 面板整体实测高度与硬上限，由 KimiMenu 统一下发。
+    let panelContentHeight: CGFloat
+    let panelMaxHeight: CGFloat
+
     /// 当前鼠标悬停的账号 ID（同一时刻最多一张卡高亮）
     @State private var hoveredAccountID: UUID?
     /// 卡包模式：当前展开的服务商（手风琴——同一时刻最多展开一个，nil 为全收起）
@@ -1937,7 +1970,9 @@ struct AccountQuotaListView: View {
                             provider: section.provider,
                             accounts: section.accounts,
                             expandedProvider: $expandedProvider,
-                            hoveredAccountID: $hoveredAccountID
+                            hoveredAccountID: $hoveredAccountID,
+                            panelContentHeight: panelContentHeight,
+                            panelMaxHeight: panelMaxHeight
                         )
                     } else {
                         ForEach(section.accounts) { account in
@@ -2193,6 +2228,14 @@ private struct FoldListHeightKey: PreferenceKey {
     }
 }
 
+/// 卡包滚动视口的实测高度；从面板总高度中扣除它，即得到其余固定内容的真实高度。
+private struct FoldViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 卡包模式：某服务商托管账号 >1（即 ≥2）时，整组收进一张「总卡片」。
 /// - 折叠态：服务商 logo + 账号数 / 异常数 + Σ 积分（或 Σ 余额），不展开也能扫出总量
 /// - 展开态：卡内原样渲染现有账号卡片（含悬停描边 / 点击设主账号），高度封顶、卡内滚动
@@ -2202,6 +2245,8 @@ private struct ProviderFoldCard: View {
     let accounts: [KimiAccount]
     @Binding var expandedProvider: AccountProvider?
     @Binding var hoveredAccountID: UUID?
+    let panelContentHeight: CGFloat
+    let panelMaxHeight: CGFloat
 
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var qoderManager = QoderAccountManager.shared
@@ -2210,6 +2255,8 @@ private struct ProviderFoldCard: View {
     @State private var isHoveredHeader = false
     /// 展开区内容实测高度（菜单栏面板是按内容自适应的窗口，ScrollView 无显式高度会被压成 0）
     @State private var contentHeight: CGFloat = 0
+    /// 展开区视口实测高度，用于从面板总高度里还原本卡包之外的固定内容高度。
+    @State private var viewportHeight: CGFloat = 0
 
     private var isOpen: Bool { expandedProvider == provider }
 
@@ -2229,12 +2276,16 @@ private struct ProviderFoldCard: View {
         }.count
     }
 
-    /// 展开区高度上限：由屏幕可用高度的 ~85%（类似网页 85vh）扣除面板固定chrome推导；
-    /// 账号行超出时卡内滚动，保证其他服务商卡片始终可见、面板不撑出屏幕
+    /// 展开区高度上限 = 面板硬上限 - 面板其余内容的真实高度。
+    /// 这样新增本地用量卡、版本行或其他平台卡片后，仍由当前展开列表吸收超出部分并内部滚动，
+    /// 而不是继续沿用固定 chrome 估值，把整个面板撑出屏幕。
     private var listMaxHeight: CGFloat {
-        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 900
-        // 硬顶 640：大屏把 85vh 额度用满（约 15 行账号卡），小屏由公式自动收敛
-        return min(max(visibleHeight * 0.85 - 420, 180), 640)
+        guard panelContentHeight > 0 else {
+            // 首次布局尚无实测值时沿用保守初值，下一轮布局会立即按真实高度收敛。
+            return min(max(panelMaxHeight - 420, 180), 640)
+        }
+        let fixedPanelHeight = max(0, panelContentHeight - (isOpen ? viewportHeight : 0))
+        return min(max(panelMaxHeight - fixedPanelHeight, 1), 640)
     }
 
     private var expandAnimation: Animation {
@@ -2289,10 +2340,19 @@ private struct ProviderFoldCard: View {
             .frame(height: isOpen ? min(max(contentHeight, 1), listMaxHeight) : 0)
             // 展开区独立凹陷底色：卡头「封面」恒定保持实心卡片色，
             // 展开动画只发生在卡头下方，不会扫过封面
-            .background(Color.kimiPanelBackground)
+            .background(
+                GeometryReader { proxy in
+                    Color.kimiPanelBackground.preference(key: FoldViewportHeightKey.self, value: proxy.size.height)
+                }
+            )
             .clipped()
             .allowsHitTesting(isOpen)
             .onPreferenceChange(FoldListHeightKey.self) { contentHeight = $0 }
+            .onPreferenceChange(FoldViewportHeightKey.self) { height in
+                if abs(viewportHeight - height) > 0.5 {
+                    viewportHeight = height
+                }
+            }
             .animation(expandAnimation, value: contentHeight)
             .anchorPreference(key: FoldViewportAnchorKey.self, value: .bounds) { $0 }
         }
