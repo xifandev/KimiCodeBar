@@ -8068,6 +8068,7 @@ final class KimiCodeBarModel: ObservableObject {
     func refreshWorkBuddyAccounts() {
         isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
         workBuddyActiveUID = WorkBuddyService.shared.currentActiveUID()
+        WorkBuddyService.shared.syncDisplayNameToCurrentAccount()
         // 签到调度链幂等启动：已在跑则直接跳过，链内部按「今日未签」逐个推进
         startWorkBuddyCheckinChain()
 

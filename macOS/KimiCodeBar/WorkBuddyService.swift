@@ -656,6 +656,42 @@ final class WorkBuddyService {
         return uid
     }
 
+    /// 将面板别名写入客户端已有的 displayName 字段，仅改变界面展示，不修改昵称或凭证。
+    func syncDisplayNameToCurrentAccount() {
+        guard var json = readAuthJSONWithRetry(),
+              let accountInfo = json["account"] as? [String: Any],
+              let uid = accountInfo["uid"] as? String,
+              let account = KimiAccountStore.shared.freshAccounts().first(where: {
+                  $0.provider == .workbuddy && $0.workBuddyCredential?.uid == uid
+              }) else { return }
+        let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var changed = false
+
+        func applyAlias(to object: inout [String: Any]) {
+            if alias.isEmpty {
+                changed = object.removeValue(forKey: "displayName") != nil || changed
+            } else if object["displayName"] as? String != alias {
+                object["displayName"] = alias
+                changed = true
+            }
+        }
+
+        var currentAccount = accountInfo
+        applyAlias(to: &currentAccount)
+        for key in ["accounts", "allAccounts"] {
+            guard var list = json[key] as? [[String: Any]] else { continue }
+            for index in list.indices where (list[index]["uid"] as? String) == uid {
+                applyAlias(to: &list[index])
+            }
+            json[key] = list
+        }
+        guard changed, backupAuthFile() else { return }
+        json["account"] = currentAccount
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? data.write(to: authFileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authFileURL.path)
+    }
+
     /// 仅用于比较已关联账号的本地快照，不作为身份认证。两种凭据都须属于同一会话，且轮换方向一致。
     private func sessionOrder(_ lhs: WorkBuddyCredential, _ rhs: WorkBuddyCredential) -> ComparisonResult? {
         guard lhs.uid == rhs.uid, lhs.domain == rhs.domain else { return nil }
@@ -738,6 +774,11 @@ final class WorkBuddyService {
 
         accountObj["uid"] = cred.uid
         accountObj["nickname"] = encryptedNickname
+        if let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+            accountObj["displayName"] = alias
+        } else {
+            accountObj.removeValue(forKey: "displayName")
+        }
         authObj["accessToken"] = encryptedAccessToken
         authObj["refreshToken"] = encryptedRefreshToken
         authObj["domain"] = cred.domain
