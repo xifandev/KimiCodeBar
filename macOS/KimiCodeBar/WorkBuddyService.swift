@@ -674,7 +674,25 @@ final class WorkBuddyService {
         return uid
     }
 
-    /// 客户端退出后，以最后一次共同快照作三方比较；不能证明哪边更新时不猜测。
+    /// 仅用于比较已关联账号的本地快照，不作为身份认证。两种凭据都须属于同一会话，且轮换方向一致。
+    private func sessionOrder(_ lhs: WorkBuddyCredential, _ rhs: WorkBuddyCredential) -> ComparisonResult? {
+        guard lhs.uid == rhs.uid, lhs.domain == rhs.domain else { return nil }
+        var orders: [ComparisonResult] = []
+        for (left, right) in [(lhs.accessToken, rhs.accessToken), (lhs.refreshToken, rhs.refreshToken)] {
+            guard let a = decodeJWTPayload(left), let b = decodeJWTPayload(right),
+                  let sid = (a["sid"] ?? a["session_state"]) as? String, !sid.isEmpty,
+                  sid == (b["sid"] ?? b["session_state"]) as? String,
+                  let issuer = a["iss"] as? String, issuer == b["iss"] as? String,
+                  let x = a["iat"] as? Double, let y = b["iat"] as? Double else { return nil }
+            if left == right { continue }
+            guard x != y else { return nil }
+            orders.append(x > y ? .orderedDescending : .orderedAscending)
+        }
+        guard let order = orders.first, orders.allSatisfy({ $0 == order }) else { return nil }
+        return order
+    }
+
+    /// 客户端退出后优先比较共同基线；双方均已轮换时，再检查同一会话的签发顺序。
     func protectOutgoingSession(targetUID: String) -> Bool {
         guard let uid = currentActiveUID(), !uid.isEmpty else { return false }
         if uid == targetUID { return true }
@@ -684,12 +702,20 @@ final class WorkBuddyService {
               let live = addCurrentAccount()?.workBuddyCredential, live.uid == uid,
               !live.refreshToken.isEmpty, !live.accessToken.isEmpty else { return false }
         if live.refreshToken != saved.refreshToken || live.accessToken != saved.accessToken {
-            guard let data = saved.authSnapshot,
-                  let base = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rt = decryptField(base["refreshToken"]), let at = decryptField(base["accessToken"]) else { return false }
-            // 仅面板续期：保留面板版本；双方都变了：保持原文件，不覆盖任何一方。
-            if live.refreshToken == rt && live.accessToken == at { return true }
-            guard saved.refreshToken == rt && saved.accessToken == at else { return false }
+            var onlyClientChanged = false
+            if let data = saved.authSnapshot,
+               let base = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let rt = decryptField(base["refreshToken"]), let at = decryptField(base["accessToken"]) {
+                if live.refreshToken == rt && live.accessToken == at { return true }
+                onlyClientChanged = saved.refreshToken == rt && saved.accessToken == at
+            }
+            if !onlyClientChanged {
+                switch sessionOrder(live, saved) {
+                case .orderedAscending: return true // 面板较新，不用客户端旧值覆盖。
+                case .orderedDescending: break     // 客户端较新，继续执行比较后写入及回读。
+                default: return false
+                }
+            }
         }
         return store.mergeWorkBuddySession(id: account.id, previous: saved) { value in
             let lastCheckin = value.lastCheckinDate
