@@ -62,13 +62,36 @@ enum WorkBuddyFetchOutcome: Equatable {
 /// 账号数据统一存储在 KimiAccountStore（credentials.json），
 /// 本服务只负责 WorkBuddy 特有的 API 调用和 auth 文件操作。
 ///
-/// auth 文件路径：~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info
+/// auth 文件路径：5.13.0 起在 ~/.workbuddy/auth/workbuddy-desktop.info，
+/// 5.13.0 之前在 ~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info
 final class WorkBuddyService {
     static let shared = WorkBuddyService()
 
-    /// WorkBuddy auth 文件（CodeBuddyExtension 写入的登录态）
-    let authFileURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    /// WorkBuddy 5.13.0 之前的 auth 文件（CodeBuddyExtension 写入的登录态）
+    private static let legacyAuthFileURL: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info")
+
+    /// WorkBuddy 5.13.0 起的 auth 文件（~/.workbuddy 即客户端的 WORKBUDDY_CONFIG_DIR）
+    private static let currentAuthFileURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".workbuddy/auth/workbuddy-desktop.info")
+
+    /// 当前生效的 auth 文件路径。
+    ///
+    /// WorkBuddy 5.13.0 把登录态从 CodeBuddyExtension/Data/Public/auth 迁到 ~/.workbuddy/auth，
+    /// 并在新文件旁留 <新文件>.migrated 标记（result=copied）。本机 2026-12-10 13:38 已完成迁移，
+    /// 旧路径下的文件就此冻结。
+    ///
+    /// 官方客户端的取用规则（auth-storage-location.js 的 resolveAuthFileForSyncRead）：
+    /// 新路径存在登录态、或存在迁移标记时一律用新路径，两者都没有才回退旧路径。
+    /// 面板必须跟同一套规则，否则会读到迁移前冻结的陈旧快照——写回旧路径的账号切换
+    /// 客户端根本读不到，表现为「切换了但没生效」。
+    var authFileURL: URL {
+        let current = Self.currentAuthFileURL
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: current.path) { return current }
+        if fileManager.fileExists(atPath: current.path + ".migrated") { return current }
+        return Self.legacyAuthFileURL
+    }
 
     private let session: URLSession
     private let baseURL = "https://copilot.tencent.com"
@@ -575,7 +598,7 @@ final class WorkBuddyService {
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let version = info["CFBundleShortVersionString"] as? String,
               !version.isEmpty else {
-            return "5.12.3"  // 兜底版本随 WorkBuddy 当前大版本跟进（2026-12）；正常路径读本机 Info.plist 走不到兜底
+            return "5.13.0"  // 兜底版本随 WorkBuddy 当前大版本跟进（2026-12）；正常路径读本机 Info.plist 走不到兜底
         }
         return version
     }()
@@ -586,6 +609,8 @@ final class WorkBuddyService {
         req.setValue("WorkBuddy", forHTTPHeaderField: "X-IDE-Name")
         req.setValue(workBuddyIdentityVersion, forHTTPHeaderField: "X-IDE-Version")
         req.setValue("SaaS", forHTTPHeaderField: "X-Product")
+        // 5.13.0 起官方客户端的默认身份头表带 X-Private-Data，服务端后续收紧身份校验时需要它
+        req.setValue("true", forHTTPHeaderField: "X-Private-Data")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "x-requested-with")
         req.setValue("1", forHTTPHeaderField: "x-codebuddy-request")
         req.setValue("WorkBuddy/\(workBuddyIdentityVersion)", forHTTPHeaderField: "User-Agent")
@@ -766,7 +791,7 @@ final class WorkBuddyService {
     // MARK: - 启动 / 重启 WorkBuddy
 
     private static let workBuddyBundleIdentifiers: Set<String> = [
-        "com.tencent.workbuddy.mac",   // WorkBuddy 5.12.3 实际 Bundle ID
+        "com.tencent.workbuddy.mac",   // WorkBuddy 5.13.0 实际 Bundle ID
         "com.tencent.WorkBuddy",       // 旧版兜底
     ]
 
