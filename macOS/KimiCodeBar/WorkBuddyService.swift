@@ -72,6 +72,10 @@ final class WorkBuddyService {
     let authFileURL: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info")
 
+    /// 本机定制版统一路径：启动、版本读取与认证解密都使用同一 App。
+    private static let preferredWorkBuddyAppURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Applications/WorkBuddy 定制版.app")
+
     private let session: URLSession
     private let baseURL = "https://copilot.tencent.com"
 
@@ -114,7 +118,7 @@ final class WorkBuddyService {
         defer { try? FileManager.default.removeItem(at: scriptURL) }
 
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/Applications/WorkBuddy.app/Contents/MacOS/Electron")
+        task.executableURL = Self.preferredWorkBuddyAppURL.appendingPathComponent("Contents/MacOS/Electron")
         task.arguments = [scriptURL.path]
         task.environment = [
             "ELECTRON_RUN_AS_NODE": "1",
@@ -600,7 +604,7 @@ final class WorkBuddyService {
     /// 2026-10-23 起服务端对 billing/meter 接口强制校验客户端身份（缺失返回 403
     /// code=10085「请求不合法」，表现为一池账号全部「登录失效」），身份值需与官方客户端一致。
     private static let workBuddyIdentityVersion: String = {
-        let url = URL(fileURLWithPath: "/Applications/WorkBuddy.app/Contents/Info.plist")
+        let url = WorkBuddyService.preferredWorkBuddyAppURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: url),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let version = info["CFBundleShortVersionString"] as? String,
@@ -864,7 +868,7 @@ final class WorkBuddyService {
     }
 
     private var workBuddyAppURL: URL? {
-        let defaultURL = URL(fileURLWithPath: "/Applications/WorkBuddy.app")
+        let defaultURL = Self.preferredWorkBuddyAppURL
         if FileManager.default.fileExists(atPath: defaultURL.path) { return defaultURL }
         for identifier in Self.workBuddyBundleIdentifiers {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
