@@ -8415,7 +8415,7 @@ final class KimiCodeBarModel: ObservableObject {
 
     /// 切换到指定 WorkBuddy 账号并启动客户端。
     /// 顺序：结束客户端 → 等待进程退出 → 写认证文件 → 启动 → 校验当前 UID。
-    /// WorkBuddy 5.12+ 会监听认证文件外部修改，运行中直接写入会被客户端回写覆盖。
+    /// WorkBuddy 5.11.3 会监听认证文件外部修改，运行中直接写入会被客户端回写覆盖。
     func launchWorkBuddy(account: KimiAccount) {
         let accountID = account.id
         accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
