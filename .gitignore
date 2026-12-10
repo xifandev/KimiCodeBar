@@ -50,3 +50,6 @@ desktop.ini
 
 # Local troubleshooting screenshots (auxiliary, not part of the repo)
 troubleshooting/
+
+# Local-only WorkBuddy customization notes
+WORKBUDDY_CUSTOMIZATION.md
