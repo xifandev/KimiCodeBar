@@ -403,7 +403,7 @@ final class WorkBuddyService {
     // MARK: - 查积分
 
     /// 查询指定账号的剩余积分 + 套餐名 + 最近到期信息。
-    /// Token 快过期或签发超 1 天时自动换新；请求被 401/403 拒绝时刷新后重放一次。
+    /// Token 快过期或签发超 1 天时自动换新；请求被 401 拒绝时刷新后重放一次。
     func fetchCredits(account: KimiAccount) async -> WorkBuddyFetchOutcome {
         guard var cred = account.workBuddyCredential else {
             return .failed("账号凭证缺失")
@@ -478,7 +478,7 @@ final class WorkBuddyService {
         case failed(String)
     }
 
-    /// 统一的认证请求：调用前按需刷新 Token，401/403 时刷新后重放一次。
+    /// 统一的认证请求：调用前按需刷新 Token，401 时刷新后重放一次。
     /// 积分查询与签到共用，保证两条后台链不会各自使用过期凭证。
     private func performAuthenticatedRequest(
         path: String,
@@ -486,10 +486,10 @@ final class WorkBuddyService {
         cred: inout WorkBuddyCredential,
     ) async -> AuthenticatedResponse {
         if isTokenExpiringSoon(cred.accessToken) || isTokenStale(cred.accessToken) {
-            if let refreshed = await refreshCredential(cred, accountID: accountID) {
-                cred = refreshed
-            } else if isTokenExpiringSoon(cred.accessToken) {
-                return .unauthorized
+            switch await refreshCredential(cred, accountID: accountID) {
+            case .success(let refreshed): cred = refreshed
+            case .sessionReset: return .unauthorized
+            case .failed(let message): return .failed(message)
             }
         }
 
@@ -509,14 +509,16 @@ final class WorkBuddyService {
                 return .failed("网络错误：\(error.localizedDescription)")
             }
 
-            // 401/403 = SSO session 失效；会话仍存活时官方刷新端点重放一次即可恢复。
-            if http.statusCode == 401 || http.statusCode == 403 {
-                if !didRetryAfterRefresh, let refreshed = await refreshCredential(cred, accountID: accountID) {
+            // 403 可能是策略拒绝，不轮换凭据；401 仅尝试一次刷新，重试仍被拒也不能证明会话失效。
+            if http.statusCode == 401 && !didRetryAfterRefresh {
+                switch await refreshCredential(cred, accountID: accountID) {
+                case .success(let refreshed):
                     didRetryAfterRefresh = true
                     cred = refreshed
                     continue
+                case .sessionReset: return .unauthorized
+                case .failed(let message): return .failed(message)
                 }
-                return .unauthorized
             }
             if http.statusCode != 200 {
                 return .failed("HTTP \(http.statusCode)")
@@ -527,17 +529,33 @@ final class WorkBuddyService {
 
     // MARK: - 刷新 Token（按账号单飞，避免并发轮换同一个 refresh token）
 
+    private enum RefreshOutcome {
+        case success(WorkBuddyCredential)
+        case sessionReset
+        case failed(String)
+    }
+
     private let refreshLock = NSLock()
-    private var refreshTasks: [UUID: Task<WorkBuddyCredential?, Never>] = [:]
+    private var refreshTasks: [UUID: Task<RefreshOutcome, Never>] = [:]
 
     /// 同一账号同一时刻只允许一个刷新请求；后续调用等待同一个任务，避免 refresh token 被重复轮换。
-    private func refreshCredential(_ cred: WorkBuddyCredential, accountID: UUID) async -> WorkBuddyCredential? {
+    private func refreshCredential(_ cred: WorkBuddyCredential, accountID: UUID) async -> RefreshOutcome {
         refreshLock.lock()
         if let existing = refreshTasks[accountID] {
             refreshLock.unlock()
             return await existing.value
         }
-        let task = Task { await self.refreshToken(cred: cred) }
+        let task = Task { () -> RefreshOutcome in
+            guard let current = KimiAccountStore.shared.freshAccount(id: accountID)?.workBuddyCredential,
+                  current.uid == cred.uid else { return .failed(LanguageManager.tr("账号凭据已变更，请稍后重试")) }
+            if current.accessToken != cred.accessToken || current.refreshToken != cred.refreshToken { return .success(current) }
+            let outcome = await self.refreshToken(cred: cred)
+            if case .success(let refreshed) = outcome,
+               !KimiAccountStore.shared.updateWorkBuddyCredentialAfterRefresh(id: accountID, previous: cred, refreshed: refreshed) {
+                return .failed(LanguageManager.tr("账号凭据已变更，请稍后重试"))
+            }
+            return outcome
+        }
         refreshTasks[accountID] = task
         refreshLock.unlock()
 
@@ -545,9 +563,6 @@ final class WorkBuddyService {
         refreshLock.lock()
         if refreshTasks[accountID] == task { refreshTasks.removeValue(forKey: accountID) }
         refreshLock.unlock()
-        if let refreshed {
-            KimiAccountStore.shared.updateWorkBuddyCredential(id: accountID, credential: refreshed)
-        }
         return refreshed
     }
 
@@ -561,8 +576,8 @@ final class WorkBuddyService {
     /// 会话已被服务端重置时刷新返回 12153（refresh token issued before the user
     /// session started），这种情况只能重新登录，与社区方案（workbuddy-checkin /
     /// workbuddy-switch）的处理一致。
-    func refreshToken(cred: WorkBuddyCredential) async -> WorkBuddyCredential? {
-        guard !cred.refreshToken.isEmpty else { return nil }
+    private func refreshToken(cred: WorkBuddyCredential) async -> RefreshOutcome {
+        guard !cred.refreshToken.isEmpty else { return .failed(LanguageManager.tr("账号凭证缺失")) }
         var req = URLRequest(url: URL(string: baseURL + "/v2/plugin/auth/token/refresh")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -574,17 +589,30 @@ final class WorkBuddyService {
         Self.applyIdentityHeaders(to: &req)
         req.httpBody = "{}".data(using: .utf8)
 
-        guard let (data, _) = try? await session.data(for: req),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let d = json["data"] as? [String: Any],
-              let newAT = d["accessToken"] as? String else {
-            return nil
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            return .failed(error.localizedDescription)
         }
-        let newRT = d["refreshToken"] as? String ?? cred.refreshToken
+        guard let http = response as? HTTPURLResponse else { return .failed(LanguageManager.tr("响应解析失败")) }
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let code = (json?["code"] as? NSNumber)?.intValue
+        if [200, 400, 401, 403].contains(http.statusCode), code == 12153 { return .sessionReset }
+        guard (200..<300).contains(http.statusCode) else { return .failed("HTTP \(http.statusCode)") }
+        if let code, code != 0 { return .failed("code \(code)") }
+        guard let d = json?["data"] as? [String: Any],
+              let newAT = d["accessToken"] as? String, !newAT.isEmpty else {
+            return .failed(LanguageManager.tr("响应解析失败"))
+        }
         var refreshed = cred
+        if let value = d["refreshToken"] {
+            guard let newRT = value as? String, !newRT.isEmpty else { return .failed(LanguageManager.tr("响应解析失败")) }
+            refreshed.refreshToken = newRT
+        }
         refreshed.accessToken = newAT
-        refreshed.refreshToken = newRT
-        return refreshed
+        return .success(refreshed)
     }
 
     // MARK: - 构建请求
@@ -644,6 +672,30 @@ final class WorkBuddyService {
             return nil
         }
         return uid
+    }
+
+    /// 客户端退出后，以最后一次共同快照作三方比较；不能证明哪边更新时不猜测。
+    func protectOutgoingSession(targetUID: String) -> Bool {
+        guard let uid = currentActiveUID(), !uid.isEmpty else { return false }
+        if uid == targetUID { return true }
+        let store = KimiAccountStore.shared
+        guard let account = store.freshAccounts().first(where: { $0.provider == .workbuddy && $0.workBuddyCredential?.uid == uid }),
+              let saved = account.workBuddyCredential,
+              let live = addCurrentAccount()?.workBuddyCredential, live.uid == uid,
+              !live.refreshToken.isEmpty, !live.accessToken.isEmpty else { return false }
+        if live.refreshToken != saved.refreshToken || live.accessToken != saved.accessToken {
+            guard let data = saved.authSnapshot,
+                  let base = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rt = decryptField(base["refreshToken"]), let at = decryptField(base["accessToken"]) else { return false }
+            // 仅面板续期：保留面板版本；双方都变了：保持原文件，不覆盖任何一方。
+            if live.refreshToken == rt && live.accessToken == at { return true }
+            guard saved.refreshToken == rt && saved.accessToken == at else { return false }
+        }
+        return store.mergeWorkBuddySession(id: account.id, previous: saved) { value in
+            let lastCheckin = value.lastCheckinDate
+            value = live
+            value.lastCheckinDate = lastCheckin
+        }
     }
 
     // MARK: - 切换账号（写 auth 文件）
@@ -706,7 +758,12 @@ final class WorkBuddyService {
         do {
             try newData.write(to: authFileURL, options: [.atomic])
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authFileURL.path)
-            return currentActiveUID() == cred.uid
+            guard currentActiveUID() == cred.uid else { return false }
+            // 记录本次实际交给客户端的基线；若并发续期已更新账号池，不回退它。
+            if let agreed = try? JSONSerialization.data(withJSONObject: authObj, options: [.sortedKeys]) {
+                _ = KimiAccountStore.shared.mergeWorkBuddySession(id: account.id, previous: cred) { $0.authSnapshot = agreed }
+            }
+            return true
         } catch {
             return false
         }

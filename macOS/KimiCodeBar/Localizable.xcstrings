@@ -4171,6 +4171,18 @@
         }
       }
     },
+    "账号凭据已变更，请稍后重试": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Account credentials could not be saved safely. Please try again later." } } }
+    },
+    "账号凭证缺失": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Account credentials are missing." } } }
+    },
+    "无法确认当前会话已保存，未覆盖 WorkBuddy 登录信息": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Could not confirm that the current session was saved. WorkBuddy sign-in information was left unchanged." } } }
+    },
     "切换账号失败：无法写入 WorkBuddy 登录信息": {
       "extractionState": "manual",
       "localizations": {

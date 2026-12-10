@@ -391,6 +391,33 @@ final class KimiAccountStore {
         }
     }
 
+    /// 只有账号与原会话仍匹配才合并；磁盘无法读取或回读不一致均视为失败。
+    func mergeWorkBuddySession(id: UUID, previous: WorkBuddyCredential, change: (inout WorkBuddyCredential) -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let disk = Self.loadFromDisk(),
+              let index = disk.accounts.firstIndex(where: { $0.id == id && $0.provider == .workbuddy }),
+              var value = disk.accounts[index].workBuddyCredential,
+              value.uid == previous.uid, value.refreshToken == previous.refreshToken,
+              value.accessToken == previous.accessToken else { return false }
+        fileFormat = disk
+        change(&value)
+        if disk.accounts[index].workBuddyCredential != value {
+            fileFormat.accounts[index].credential = .workbuddy(value)
+            saveLocked()
+        }
+        guard let verified = Self.loadFromDisk() else { fileFormat = disk; return false }
+        fileFormat = verified
+        return verified.accounts.first(where: { $0.id == id })?.workBuddyCredential == value
+    }
+
+    func updateWorkBuddyCredentialAfterRefresh(id: UUID, previous: WorkBuddyCredential, refreshed: WorkBuddyCredential) -> Bool {
+        mergeWorkBuddySession(id: id, previous: previous) {
+            $0.accessToken = refreshed.accessToken
+            $0.refreshToken = refreshed.refreshToken
+        }
+    }
+
     /// 更新 Antigravity 账号的凭证（token 刷新后落盘）
     func updateAntigravityCredential(id: UUID, credential: AntigravityCredential) {
         mutate { format in

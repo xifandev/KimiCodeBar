@@ -7038,6 +7038,7 @@ final class KimiCodeBarModel: ObservableObject {
     @Published var accountCheckinErrors: [UUID: String] = [:]
     /// WorkBuddy 账号切换失败原因（UUID → 错误描述）
     @Published var accountWorkBuddySwitchErrors: [UUID: String] = [:]
+    private var workBuddySwitchInProgress = false
     /// WorkBuddy 客户端是否在运行
     @Published var isWorkBuddyRunning = false
     /// 当前在 WorkBuddy 中登录的账号 uid（读 auth 文件得到）
@@ -8231,9 +8232,13 @@ final class KimiCodeBarModel: ObservableObject {
         }
         let store = KimiAccountStore.shared
         // Dedup by WB uid (accountIdentifier)
-        if let existing = store.snapshot.accounts.first(where: { $0.accountIdentifier == newAccount.accountIdentifier }) {
-            // Already added — update credential (token may have refreshed)
-            store.updateWorkBuddyCredential(id: existing.id, credential: newAccount.workBuddyCredential!)
+        if let existing = store.freshAccounts().first(where: { $0.provider == .workbuddy && $0.accountIdentifier == newAccount.accountIdentifier }),
+           let saved = existing.workBuddyCredential, let imported = newAccount.workBuddyCredential {
+            guard store.mergeWorkBuddySession(id: existing.id, previous: saved, change: { value in
+                let lastCheckin = value.lastCheckinDate
+                value = imported
+                value.lastCheckinDate = lastCheckin
+            }) else { return LanguageManager.tr("账号凭据已变更，请稍后重试") }
         } else {
             store.addAccount(newAccount)
         }
@@ -8415,12 +8420,23 @@ final class KimiCodeBarModel: ObservableObject {
         let accountID = account.id
         accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
         Task { @MainActor in
+            guard !workBuddySwitchInProgress else { return }
+            workBuddySwitchInProgress = true
+            defer { workBuddySwitchInProgress = false }
+            let wasRunning = WorkBuddyService.shared.isWorkBuddyRunning()
             guard await WorkBuddyService.shared.terminateWorkBuddy() else {
                 accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法退出 WorkBuddy，请稍后重试")
                 isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
                 return
             }
-            let latest = KimiAccountStore.shared.freshAccount(id: accountID) ?? account
+            guard let latest = KimiAccountStore.shared.freshAccount(id: accountID),
+                  let uid = latest.workBuddyCredential?.uid,
+                  WorkBuddyService.shared.protectOutgoingSession(targetUID: uid) else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法确认当前会话已保存，未覆盖 WorkBuddy 登录信息")
+                if wasRunning { _ = await WorkBuddyService.shared.openWorkBuddy() }
+                isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
+                return
+            }
             guard WorkBuddyService.shared.switchTo(account: latest) else {
                 accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("切换账号失败：无法写入 WorkBuddy 登录信息")
                 return
