@@ -8,7 +8,6 @@ import Foundation
 /// 2. KimiCodeBarModel.refreshAllAccounts 中按 provider 分派对应平台的配额服务
 ///    （kimi → service.fetchQuota，deepseek → deepseekService.fetchBalance）；
 /// 3. 设置页账号行与面板卡片按 provider 渲染。
-/// 4. WorkBuddy 走 KimiAccount 统一体系，积分由 refreshWorkBuddyAccounts() 独立刷新。
 enum AccountProvider: String, Codable, CaseIterable, Identifiable {
     case kimi
     case deepseek
@@ -51,7 +50,6 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
     /// 账号行头像 / 平台卡 / 弹窗引用的官方品牌 logo（Assets.xcassets）。
     /// Kimi logo 自带 light/dark 双版，深浅模式自动切换。
     /// DeepSeek logo 品牌蓝在两种背景下都可见，单版本即可。
-    /// WorkBuddy logo 紫色两种背景下都可见，单版本即可。
     /// Antigravity logo 官方图标。
     var logoImageName: String {
         switch self {
@@ -85,7 +83,6 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
 enum AuthMethod {
     case oauth
     case apiKey
-    /// 本地文件读取（WorkBuddy：从 auth 文件读取，无需用户输入任何东西）
     case localRead
 }
 
@@ -114,21 +111,14 @@ enum AccountCredential: Codable, Equatable {
     case aStudio(AStudioCredential)
 }
 
-/// WorkBuddy 账号凭证：token 对 + 快照 + 签到日期。
-/// 与 Kimi OAuth / DeepSeek API Key 并列，作为 AccountCredential 的一个 case。
 struct WorkBuddyCredential: Codable, Equatable {
-    /// WorkBuddy 用户 ID（用于 auth 文件读写、API 调用）
     var uid: String
-    /// 客户端昵称（别名 alias 为空时的回退显示名）
     var nickname: String
     var accessToken: String
     var refreshToken: String
     var domain: String
-    /// auth 文件里完整的 account 块原始 JSON（切换账号时整体写回）
     var accountSnapshot: Data?
-    /// auth 文件里完整的 auth 块原始 JSON
     var authSnapshot: Data?
-    /// 最近一次服务端确认本轮已签的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
     var lastCheckinDate: String?
 
     var isApiKeyMode: Bool { accessToken.hasPrefix("ck_") }
@@ -186,7 +176,6 @@ struct KimiAccount: Codable, Equatable, Identifiable {
     /// 用户自定义别名；为空时界面回退显示「账号 N」
     var alias: String?
     /// 用户备注的手机号（面板昵称旁手机图标、点击复制，便于区分多账号是谁的）；
-    /// 是否可设置由 supportsPhoneNote 决定（目前 WorkBuddy / Qoder CN）
     var phone: String?
     var provider: AccountProvider
     var credential: AccountCredential
@@ -204,7 +193,6 @@ struct KimiAccount: Codable, Equatable, Identifiable {
         return nil
     }
 
-    /// WorkBuddy 凭证便捷访问
     var workBuddyCredential: WorkBuddyCredential? {
         if case .workbuddy(let cred) = credential { return cred }
         return nil
@@ -383,7 +371,6 @@ final class KimiAccountStore {
         }
     }
 
-    /// 更新 WorkBuddy 账号的凭证（token 刷新后落盘）
     func updateWorkBuddyCredential(id: UUID, credential: WorkBuddyCredential) {
         mutate { format in
             guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
@@ -391,7 +378,6 @@ final class KimiAccountStore {
         }
     }
 
-    /// 只有账号与原会话仍匹配才合并；磁盘无法读取或回读不一致均视为失败。
     func mergeWorkBuddySession(id: UUID, previous: WorkBuddyCredential, change: (inout WorkBuddyCredential) -> Void) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -457,7 +443,6 @@ final class KimiAccountStore {
         }
     }
 
-    /// 更新 WorkBuddy 账号的签到日期
     func updateWorkBuddyCheckinDate(id: UUID, date: String) {
         mutate { format in
             guard let index = format.accounts.firstIndex(where: { $0.id == id }),
@@ -508,7 +493,6 @@ final class KimiAccountStore {
         }
     }
 
-    /// 设置账号备注手机号（仅 WorkBuddy 展示用途）；nil 或空白表示清除
     func setPhone(id: UUID, phone: String?) {
         mutate { format in
             guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }

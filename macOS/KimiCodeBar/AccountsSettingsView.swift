@@ -3,7 +3,6 @@ import SwiftUI
 // MARK: - 账号设置页
 
 /// 设置窗口「账号管理」页：统一管理全部账号（列表 / 设主 / 重命名 / 删除 / 重新授权 / 添加账号）。
-/// Kimi / DeepSeek / WorkBuddy 账号不分组，每个账号一张独立卡片。
 /// 添加账号统一走「添加账号」弹窗选择平台。
 /// 数据全部来自 KimiCodeBarModel.shared（统一账号管理数据层）。
 struct AccountsSettingsView: View {
@@ -15,7 +14,6 @@ struct AccountsSettingsView: View {
     // 重命名弹窗状态
     @State private var renamingAccount: KimiAccount?
     @State private var renameText = ""
-    /// WorkBuddy 专用：重命名弹窗里的备注手机号输入
     @State private var renamePhoneText = ""
     @State private var showRenameAlert = false
 
@@ -657,9 +655,7 @@ private struct AddAccountSheet: View {
         }
     }
 
-    // MARK: WorkBuddy 添加入口
 
-    /// WorkBuddy 平台添加入口：从 WorkBuddy 桌面端 auth 文件读取当前登录账号。
     @State private var isReadingWorkBuddy = false
 
     private var workBuddyAddEntry: some View {
@@ -720,7 +716,6 @@ private struct AddAccountSheet: View {
     private func submitWorkBuddyAdd() {
         isReadingWorkBuddy = true
         Task {
-            // addWorkBuddyAccount 是 MainActor 方法，在 SwiftUI Task 里调用
             let error = await MainActor.run {
                 KimiCodeBarModel.shared.addWorkBuddyAccount()
             }
@@ -1142,7 +1137,6 @@ private struct AddAccountSheet: View {
 private struct AccountRow: View {
     let displayName: String
     let provider: AccountProvider
-    /// 备注手机号（仅 WorkBuddy 账号使用）：非空时紧跟昵称显示完整号码，便于快速核对
     let phone: String?
     let credential: AccountCredential
     let isPrimary: Bool
@@ -1160,7 +1154,6 @@ private struct AccountRow: View {
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
     /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
-    /// WorkBuddy 也按 OAuth 展示会员等级标签，但不提供重新授权按钮（仅支持本地读取）。
     /// API Key 账号走「修改 Key」入口，不在此列。
     private var isOAuth: Bool {
         if case .oauth = credential { return true }
@@ -1228,7 +1221,6 @@ private struct AccountRow: View {
                     .foregroundStyle(.kimiTextPrimary)
                     .lineLimit(1)
 
-                // WorkBuddy / Qoder CN 账号：昵称后显示完整备注手机号，便于快速核对当前配置
                 if provider == .workbuddy || provider == .qoderCN,
                    let trimmed = phone?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !trimmed.isEmpty {
@@ -1271,7 +1263,6 @@ private struct AccountRow: View {
                 )
 
                 if case .unauthorized = state {
-                    // 本机读取类平台（WorkBuddy / Qoder CN / MiniMax Code / AStudio）不展示
                     // 重新授权/修改 Key 按钮：凭据由客户端管理，失效后需重新读取本机或删除账号
                     let isLocalRead = provider == .workbuddy || provider == .qoderCN
                         || provider == .minimaxCode || provider == .aStudio

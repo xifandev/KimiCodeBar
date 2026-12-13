@@ -7,7 +7,6 @@ import Darwin
 // MARK: - MiniMax Code 积分
 
 /// MiniMax Code 积分查询结果：剩余积分 + 套餐名 + 最近到期信息。
-/// 签到积分自到账起 30 天有效、可累积，与 WorkBuddy 同型。
 struct MiniMaxCredits: Equatable, Sendable {
     let remaining: Double
     let tier: String
@@ -34,7 +33,6 @@ struct MiniMaxCredits: Equatable, Sendable {
         return formatter.string(from: expiryDate)
     }
 
-    /// 7 天内到期的积分视为临期（与 WorkBuddy 一致）
     var isExpiringSoon: Bool {
         guard let expiryDate else { return false }
         return expiryDate > Date() && expiryDate.timeIntervalSinceNow <= 7 * 86400
@@ -1176,7 +1174,6 @@ private enum MiniMaxError: LocalizedError {
 
 // MARK: - MiniMax Code 独立刷新轨道
 
-/// MiniMax Code 独立刷新轨道：不阻塞 Kimi / WorkBuddy / Qoder / AStudio 的刷新。
 /// 与 QoderAccountManager 同构：积分刷新与签到调度链分离，签到账号间随机延时防风控。
 @MainActor
 final class MiniMaxAccountManager: ObservableObject {

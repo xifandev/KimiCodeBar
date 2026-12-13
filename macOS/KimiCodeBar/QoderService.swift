@@ -738,7 +738,6 @@ private enum QoderError: LocalizedError {
 }
 
 
-/// Qoder CN 独立刷新轨道：不阻塞 Kimi / WorkBuddy / Antigravity 的刷新。
 @MainActor
 final class QoderAccountManager: ObservableObject {
     static let shared = QoderAccountManager()

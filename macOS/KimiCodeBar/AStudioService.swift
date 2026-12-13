@@ -4,7 +4,6 @@ import AppKit
 // MARK: - AStudio 积分
 
 /// AStudio 积分查询结果：通用池 + 星火池余额 + 套餐名 + 最近到期信息。
-/// 每日登录积分领取后 31 天内有效、可累积，与 WorkBuddy / MiniMax 同型。
 struct AStudioCredits: Equatable, Sendable {
     /// 通用积分池余额（totalBalance）
     let remaining: Double
@@ -34,7 +33,6 @@ struct AStudioCredits: Equatable, Sendable {
         return formatter.string(from: expiryDate)
     }
 
-    /// 7 天内到期的积分视为临期（与 WorkBuddy / MiniMax 一致）
     var isExpiringSoon: Bool {
         guard let expiryDate else { return false }
         return expiryDate > Date() && expiryDate.timeIntervalSinceNow <= 7 * 86400
