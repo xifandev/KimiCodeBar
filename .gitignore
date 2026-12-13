@@ -45,11 +45,8 @@ macOS/SparkleTest/appcast.xml
 Thumbs.db
 desktop.ini
 
-# WorkBuddy workspace data (project memory & notes, not source code)
+# Local workspace data
 .workbuddy/
 
 # Local troubleshooting screenshots (auxiliary, not part of the repo)
 troubleshooting/
-
-# Local-only WorkBuddy customization notes
-WORKBUDDY_CUSTOMIZATION.md

@@ -45,7 +45,7 @@ Using official Kimi Code APIs, supports one-click browser authorization login. T
 
 ### 🔒 Privacy & Security
 
-All data is stored locally. APIs only communicate with official Kimi servers. The full source code is open.
+Account settings are stored locally. Features such as usage monitoring send requests to the relevant service.
 
 #
 

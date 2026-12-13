@@ -472,7 +472,7 @@ private struct AddAccountSheet: View {
                     ],
                     spacing: 10
                 ) {
-                    ForEach(AccountProvider.allCases) { provider in
+                    ForEach(AccountProvider.allCases.filter { !$0.supportedAuthMethods.isEmpty }) { provider in
                         providerCard(provider)
                     }
                 }
@@ -488,9 +488,7 @@ private struct AddAccountSheet: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.kimiTextSecondary)
 
-                if selectedProvider == .workbuddy {
-                    workBuddyAddEntry
-                } else if selectedProvider == .qoderCN {
+                if selectedProvider == .qoderCN {
                     qoderAddEntry
                 } else if selectedProvider == .codex {
                     codexAddEntry
@@ -654,82 +652,6 @@ private struct AddAccountSheet: View {
         case .codex: return languageManager.tr("选择添加方式")
         case .minimaxCode: return languageManager.tr("选择添加方式")
         case .aStudio: return languageManager.tr("选择添加方式")
-        }
-    }
-
-    // MARK: WorkBuddy 添加入口
-
-    /// WorkBuddy 平台添加入口：从 WorkBuddy 桌面端 auth 文件读取当前登录账号。
-    @State private var isReadingWorkBuddy = false
-
-    private var workBuddyAddEntry: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.kimiTextTertiary)
-                LText("从 WorkBuddy 桌面端读取")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.kimiTextSecondary)
-            }
-
-            LText("需先在 WorkBuddy 客户端登录目标账号，再点下方按钮读取本地登录信息。")
-                .font(.system(size: 11))
-                .foregroundStyle(.kimiTextTertiary)
-
-            HStack(spacing: 10) {
-                Button(action: { submitWorkBuddyAdd() }) {
-                    Text(isReadingWorkBuddy ? languageManager.tr("读取中…") : languageManager.tr("读取本地"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.kimiTextSecondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color.kimiTextPrimary.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .cursor(.pointingHand)
-                .disabled(isReadingWorkBuddy)
-
-                if isReadingWorkBuddy {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-
-                Spacer()
-
-                Button(action: onDismiss) {
-                    Text(languageManager.tr("取消"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.kimiTextSecondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(.plain)
-                .cursor(.pointingHand)
-                .disabled(isReadingWorkBuddy)
-            }
-
-            if let apiKeyError {
-                ErrorMessageView(message: apiKeyError)
-                    .padding(.horizontal, 4)
-            }
-        }
-    }
-
-    private func submitWorkBuddyAdd() {
-        isReadingWorkBuddy = true
-        Task {
-            // addWorkBuddyAccount 是 MainActor 方法，在 SwiftUI Task 里调用
-            let error = await MainActor.run {
-                KimiCodeBarModel.shared.addWorkBuddyAccount()
-            }
-            isReadingWorkBuddy = false
-            if let error {
-                apiKeyError = error
-            } else {
-                onDismiss()
-            }
         }
     }
 
@@ -1160,7 +1082,6 @@ private struct AccountRow: View {
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
     /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
-    /// WorkBuddy 也按 OAuth 展示会员等级标签，但不提供重新授权按钮（仅支持本地读取）。
     /// API Key 账号走「修改 Key」入口，不在此列。
     private var isOAuth: Bool {
         if case .oauth = credential { return true }
