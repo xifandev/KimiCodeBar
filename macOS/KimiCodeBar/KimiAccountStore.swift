@@ -8,6 +8,7 @@ import Foundation
 /// 2. KimiCodeBarModel.refreshAllAccounts 中按 provider 分派对应平台的配额服务
 ///    （kimi → service.fetchQuota，deepseek → deepseekService.fetchBalance）；
 /// 3. 设置页账号行与面板卡片按 provider 渲染。
+/// 4. WorkBuddy 走 KimiAccount 统一体系，积分由 refreshWorkBuddyAccounts() 独立刷新。
 enum AccountProvider: String, Codable, CaseIterable, Identifiable {
     case kimi
     case deepseek
@@ -70,7 +71,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .kimi: return [.oauth, .apiKey]
         case .deepseek: return [.apiKey]
-        case .workbuddy: return []
+        case .workbuddy: return [.localRead]
         case .antigravity: return [.oauth]
         case .qoderCN: return [.localRead]
         case .codex: return [.localRead]
@@ -84,6 +85,7 @@ enum AccountProvider: String, Codable, CaseIterable, Identifiable {
 enum AuthMethod {
     case oauth
     case apiKey
+    /// 本地文件读取（WorkBuddy：从 auth 文件读取，无需用户输入任何东西）
     case localRead
 }
 
@@ -112,18 +114,25 @@ enum AccountCredential: Codable, Equatable {
     case aStudio(AStudioCredential)
 }
 
+/// WorkBuddy 账号凭证：token 对 + 快照 + 签到日期。
+/// 与 Kimi OAuth / DeepSeek API Key 并列，作为 AccountCredential 的一个 case。
 struct WorkBuddyCredential: Codable, Equatable {
+    /// WorkBuddy 用户 ID（用于 auth 文件读写、API 调用）
     var uid: String
+    /// 客户端昵称（别名 alias 为空时的回退显示名）
     var nickname: String
     var accessToken: String
     var refreshToken: String
     var domain: String
-    // 保留旧数据字段，以免覆盖现有账号记录时丢失历史数据。
+    /// auth 文件里完整的 account 块原始 JSON（切换账号时整体写回）
     var accountSnapshot: Data?
+    /// auth 文件里完整的 auth 块原始 JSON
     var authSnapshot: Data?
+    /// 最近一次服务端确认本轮已签的日期（北京时间 yyyy-MM-dd），仅展示记录，不用于跳过探测
     var lastCheckinDate: String?
 
     var isApiKeyMode: Bool { accessToken.hasPrefix("ck_") }
+    var hasSnapshot: Bool { accountSnapshot != nil && authSnapshot != nil }
 }
 
 /// Qoder CN 账号：保存客户端原始 safeStorage 密文快照（解密 token 不落盘）。
@@ -374,8 +383,16 @@ final class KimiAccountStore {
         }
     }
 
+    /// 更新 WorkBuddy 账号的凭证（token 刷新后落盘）
+    func updateWorkBuddyCredential(id: UUID, credential: WorkBuddyCredential) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
+            format.accounts[index].credential = .workbuddy(credential)
+        }
+    }
+
     /// 只有账号与原会话仍匹配才合并；磁盘无法读取或回读不一致均视为失败。
-    private func mergeWorkBuddySession(id: UUID, previous: WorkBuddyCredential, change: (inout WorkBuddyCredential) -> Void) -> Bool {
+    func mergeWorkBuddySession(id: UUID, previous: WorkBuddyCredential, change: (inout WorkBuddyCredential) -> Void) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard let disk = Self.loadFromDisk(),

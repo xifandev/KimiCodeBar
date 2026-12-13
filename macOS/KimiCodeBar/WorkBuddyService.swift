@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import CryptoKit
 
 // MARK: - WorkBuddy 积分
 
@@ -39,6 +41,10 @@ struct WorkBuddyCredits: Equatable {
     }
 }
 
+/// fetchCredits 的返回类型，区分三种情况让 UI 给出对应状态提示：
+/// - success：积分正常返回
+/// - unauthorized：服务端 SSO session 失效（HTTP 401/403），需走 OAuth 重新登录
+/// - failed：网络错误 / 响应解析失败等，附带错误描述
 enum WorkBuddyFetchOutcome: Equatable {
     case success(WorkBuddyCredits)
     case unauthorized
@@ -47,8 +53,28 @@ enum WorkBuddyFetchOutcome: Equatable {
 
 // MARK: - WorkBuddy 服务
 
+/// WorkBuddy 集成服务：
+/// 1. 从本地 auth 文件读取当前登录账号（添加账号入口）
+/// 2. 调 API 查积分 + 每日签到
+/// 3. 切换账号（写快照回 auth 文件）
+/// 4. 启动 / 重启 WorkBuddy 客户端
+///
+/// 账号数据统一存储在 KimiAccountStore（credentials.json），
+/// 本服务只负责 WorkBuddy 特有的 API 调用和 auth 文件操作。
+///
+/// 当前固定适配 WorkBuddy 5.11.3。
+/// auth 文件路径：~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info
 final class WorkBuddyService {
     static let shared = WorkBuddyService()
+
+    /// WorkBuddy 5.11.3 的 auth 文件（CodeBuddyExtension 写入的登录态）。
+    /// 5.13.0 曾迁往 ~/.workbuddy/auth；当前固定使用旧版，不能受该目录及迁移标记影响。
+    let authFileURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info")
+
+    /// 本机定制版统一路径：启动、版本读取与认证解密都使用同一 App。
+    private static let preferredWorkBuddyAppURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Applications/WorkBuddy 定制版.app")
 
     private let session: URLSession
     private let baseURL = "https://copilot.tencent.com"
@@ -59,7 +85,186 @@ final class WorkBuddyService {
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
+        config.connectionProxyDictionary = [:]  // 禁用系统代理，直连
         session = URLSession(configuration: config)
+    }
+
+    // MARK: - At-Rest 加密信封（WorkBuddy 5.6+）
+
+    /// WorkBuddy 5.6 起 auth 文件的敏感字段改为加密信封：
+    /// `{"$wbEncrypted": 1, "envelope": "<base64>"}`，envelope 解 base64 后为
+    /// `{"suite":1,"keyId":"…","nonce":"…","authTag":"…","ciphertext":"…"}`（AES-256-GCM）。
+    /// 密钥不落盘，通过 WorkBuddy 自带的 Electron 运行时调原生绑定取得（见 atRestKey）。
+    private struct AtRestEnvelope: Decodable {
+        let suite: Int
+        let keyId: String
+        let nonce: String
+        let authTag: String
+        let ciphertext: String
+    }
+
+    /// SHA256(atRestSecretKey) 派生的 AES-256-GCM 密钥，进程内缓存
+    private var cachedAtRestKey: SymmetricKey?
+
+    /// 取 WorkBuddy 的 at-rest 密钥：以 ELECTRON_RUN_AS_NODE 模式跑 WorkBuddy 自带的
+    /// Electron 二进制，调原生绑定 electron_browser_workbuddy_storage.loggerGet() 拿到
+    /// atRestSecretKey，再做一次 SHA256 得到 AES-256 密钥。WorkBuddy 未安装或官方改版时返回 nil。
+    private func atRestKey() -> SymmetricKey? {
+        if let cachedAtRestKey { return cachedAtRestKey }
+        let js = #"try{process.stdout.write(process._linkedBinding('electron_browser_workbuddy_storage').loggerGet())}catch(e){process.exit(1)}"#
+        let scriptURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wb-atrest-\(UUID().uuidString).js")
+        guard let _ = try? js.write(to: scriptURL, atomically: true, encoding: .utf8) else { return nil }
+        defer { try? FileManager.default.removeItem(at: scriptURL) }
+
+        let task = Process()
+        task.executableURL = Self.preferredWorkBuddyAppURL.appendingPathComponent("Contents/MacOS/Electron")
+        task.arguments = [scriptURL.path]
+        task.environment = [
+            "ELECTRON_RUN_AS_NODE": "1",
+            "HOME": NSHomeDirectory(),
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+        ]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        guard let _ = try? task.run() else { return nil }
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard task.terminationStatus == 0,
+              let json = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
+              let secret = json["atRestSecretKey"] as? String,
+              let secretData = secret.data(using: .utf8) else { return nil }
+
+        let key = SymmetricKey(data: SHA256.hash(data: secretData))
+        cachedAtRestKey = key
+        return key
+    }
+
+    /// 字段信封的 AAD（附加认证数据），构造与 WorkBuddy 内部一致：长度前缀 transcript
+    private func fieldAAD(keyId: String, suite: Int) -> Data {
+        func lengthPrefixed(_ s: String) -> Data {
+            let bytes = Data(s.utf8)
+            var len = UInt32(bytes.count).bigEndian
+            return Data(bytes: &len, count: 4) + bytes
+        }
+        var aad = Data("WB-AAD\0".utf8)
+        aad.append(0x01)
+        aad.append(lengthPrefixed("WBEV1"))
+        aad.append(lengthPrefixed("sym-v1"))
+        var suiteBE = UInt32(suite).bigEndian
+        aad.append(Data(bytes: &suiteBE, count: 4))
+        aad.append(lengthPrefixed(keyId))
+        aad.append(0x02)
+        aad.append(0x00)
+        aad.append(0x00)
+        return aad
+    }
+
+    /// 读取 auth 文件里的字段值：5.5.x 及更早是明文字符串，5.6+ 是加密信封，两种都支持。
+    func decryptField(_ value: Any?) -> String? {
+        if let plain = value as? String { return plain }
+        guard let wrapper = value as? [String: Any],
+              (wrapper["$wbEncrypted"] as? Int) == 1,
+              let envelopeBase64 = wrapper["envelope"] as? String,
+              let envelopeData = Data(base64Encoded: envelopeBase64),
+              let envelope = try? JSONDecoder().decode(AtRestEnvelope.self, from: envelopeData),
+              let key = atRestKey(),
+              let nonceData = Data(base64Encoded: envelope.nonce),
+              let ciphertext = Data(base64Encoded: envelope.ciphertext),
+              let tag = Data(base64Encoded: envelope.authTag),
+              let nonce = try? AES.GCM.Nonce(data: nonceData),
+              let box = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag),
+              let plainData = try? AES.GCM.open(box, using: key, authenticating: fieldAAD(keyId: envelope.keyId, suite: envelope.suite)) else {
+            return nil
+        }
+        return String(data: plainData, encoding: .utf8)
+    }
+
+    /// 当前 auth 文件使用的 keyId（加密写回时与 WorkBuddy 当前密钥保持一致）
+    private func currentKeyId() -> String? {
+        guard let data = try? Data(contentsOf: authFileURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let auth = json["auth"] as? [String: Any] else { return nil }
+        for field in ["accessToken", "refreshToken"] {
+            if let wrapper = auth[field] as? [String: Any],
+               let envelopeBase64 = wrapper["envelope"] as? String,
+               let envelopeData = Data(base64Encoded: envelopeBase64),
+               let envelope = try? JSONDecoder().decode(AtRestEnvelope.self, from: envelopeData) {
+                return envelope.keyId
+            }
+        }
+        return nil
+    }
+
+    /// 把明文加密成 WorkBuddy 5.6+ 的字段信封；取不到密钥时返回 nil
+    private func encryptField(_ plaintext: String) -> [String: Any]? {
+        guard let key = atRestKey(), let keyId = currentKeyId(),
+              let box = try? AES.GCM.seal(Data(plaintext.utf8), using: key, authenticating: fieldAAD(keyId: keyId, suite: 1)) else {
+            return nil
+        }
+        let envelope: [String: Any] = [
+            "suite": 1,
+            "keyId": keyId,
+            "nonce": box.nonce.withUnsafeBytes { Data($0) }.base64EncodedString(),
+            "authTag": box.tag.base64EncodedString(),
+            "ciphertext": box.ciphertext.base64EncodedString(),
+        ]
+        guard let envelopeData = try? JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys]) else {
+            return nil
+        }
+        return ["$wbEncrypted": 1, "envelope": envelopeData.base64EncodedString()]
+    }
+
+    /// 当前 auth 文件是否使用加密字段（WorkBuddy 5.6+）
+    private func authFileUsesEncryptedFields() -> Bool {
+        guard let data = try? Data(contentsOf: authFileURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let auth = json["auth"] as? [String: Any] else { return false }
+        return ["accessToken", "refreshToken"].contains { field in
+            (auth[field] as? [String: Any])?["$wbEncrypted"] != nil
+        }
+    }
+
+    /// 写回 auth 文件用的字段值：当前为加密格式时必须成功加密，取不到密钥就返回 nil 终止切换；
+    /// 仅旧版明文格式才允许回退明文，避免把敏感 Token 降级写入新版认证文件。
+    private func fieldValueForWrite(_ plaintext: String) -> Any? {
+        if let encrypted = encryptField(plaintext) { return encrypted }
+        return authFileUsesEncryptedFields() ? nil : plaintext
+    }
+
+    // MARK: - 从本地 auth 文件添加账号
+
+    /// 读取当前 WorkBuddy auth 文件，构建一个 KimiAccount（provider=.workbuddy）。
+    /// 5.6+ 的加密字段走 decryptField 解密。调用方负责去重后存入 KimiAccountStore。失败返回 nil。
+    func addCurrentAccount() -> KimiAccount? {
+        guard let data = try? Data(contentsOf: authFileURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let accountInfo = json["account"] as? [String: Any],
+              let authInfo = json["auth"] as? [String: Any],
+              let uid = accountInfo["uid"] as? String,
+              let accessToken = decryptField(authInfo["accessToken"]),
+              let refreshToken = decryptField(authInfo["refreshToken"]) else {
+            return nil
+        }
+
+        let nickname = decryptField(accountInfo["nickname"]) ?? "Unknown"
+        // 品牌 CodeBuddy→WorkBuddy 迁移后兜底同步（2026-11）；正常路径从 auth 文件读 domain，走不到兜底
+        let domain = (authInfo["domain"] as? String) ?? "www.workbuddy.cn"
+        let accountSnapshot = try? JSONSerialization.data(withJSONObject: accountInfo, options: [.sortedKeys])
+        let authSnapshot = try? JSONSerialization.data(withJSONObject: authInfo, options: [.sortedKeys])
+
+        let cred = WorkBuddyCredential(
+            uid: uid, nickname: nickname,
+            accessToken: accessToken, refreshToken: refreshToken,
+            domain: domain,
+            accountSnapshot: accountSnapshot, authSnapshot: authSnapshot,
+            lastCheckinDate: nil
+        )
+        return KimiAccount(
+            id: UUID(), alias: nil, provider: .workbuddy,
+            credential: .workbuddy(cred), accountIdentifier: uid
+        )
     }
 
     // MARK: - 迁移旧格式
@@ -115,7 +320,6 @@ final class WorkBuddyService {
     /// 今日日期字符串（北京时间 yyyy-MM-dd）
     static func todayString() -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
         f.timeZone = TimeZone(identifier: "Asia/Shanghai")
         return f.string(from: Date())
@@ -134,22 +338,22 @@ final class WorkBuddyService {
         guard let cred = account.workBuddyCredential else { return .failed("账号凭证缺失") }
         var currentCred = cred
 
+        // 状态接口失败不阻断领取：旧版或临时网络异常时仍以 daily-checkin 的最终结果为准。
         let status = await performAuthenticatedRequest(
             path: "/v2/billing/meter/checkin-activity-status",
             accountID: account.id,
             cred: &currentCred,
         )
-        switch status {
-        case .success(let data, _):
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  (json["code"] as? NSNumber)?.intValue == 0,
-                  let statusData = json["data"] as? [String: Any] else {
-                return .failed("响应解析失败")
+        if case .success(let data, _) = status,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           (json["code"] as? NSNumber)?.intValue == 0,
+           let statusData = json["data"] as? [String: Any] {
+            if (statusData["today_checked_in"] as? Bool) == true {
+                return .alreadyCheckedIn
             }
-            if (statusData["today_checked_in"] as? Bool) == true { return .alreadyCheckedIn }
-            if (statusData["active"] as? Bool) == false { return .inactive }
-        case .unauthorized: return .failed("登录失效")
-        case .failed(let message): return .failed(message)
+            if (statusData["active"] as? Bool) == false {
+                return .inactive
+            }
         }
 
         let result = await performAuthenticatedRequest(
@@ -160,7 +364,7 @@ final class WorkBuddyService {
         let data: Data
         switch result {
         case .success(let rawData, _): data = rawData
-        case .unauthorized: return .failed("登录失效")
+        case .unauthorized: return .failed("登录失效，请重新读取本机账号")
         case .failed(let message): return .failed(message)
         }
 
@@ -182,6 +386,7 @@ final class WorkBuddyService {
     // MARK: - 查积分
 
     /// 查询指定账号的剩余积分 + 套餐名 + 最近到期信息。
+    /// Token 快过期或签发超 1 天时自动换新；请求被 401 拒绝时刷新后重放一次。
     func fetchCredits(account: KimiAccount) async -> WorkBuddyFetchOutcome {
         guard var cred = account.workBuddyCredential else {
             return .failed("账号凭证缺失")
@@ -263,7 +468,7 @@ final class WorkBuddyService {
         accountID: UUID,
         cred: inout WorkBuddyCredential,
     ) async -> AuthenticatedResponse {
-        if isTokenExpiringSoon(cred.accessToken) {
+        if isTokenExpiringSoon(cred.accessToken) || isTokenStale(cred.accessToken) {
             switch await refreshCredential(cred, accountID: accountID) {
             case .success(let refreshed): cred = refreshed
             case .sessionReset: return .unauthorized
@@ -316,33 +521,44 @@ final class WorkBuddyService {
     private let refreshLock = NSLock()
     private var refreshTasks: [UUID: Task<RefreshOutcome, Never>] = [:]
 
+    /// 同一账号同一时刻只允许一个刷新请求；后续调用等待同一个任务，避免 refresh token 被重复轮换。
     private func refreshCredential(_ cred: WorkBuddyCredential, accountID: UUID) async -> RefreshOutcome {
-        let task = refreshLock.withLock {
-            if let existing = refreshTasks[accountID] { return existing }
-            let created = Task { () -> RefreshOutcome in
-                guard let current = KimiAccountStore.shared.freshAccount(id: accountID)?.workBuddyCredential,
-                      current.uid == cred.uid else { return .failed(LanguageManager.tr("账号凭据已变更，请稍后重试")) }
-                if current.accessToken != cred.accessToken || current.refreshToken != cred.refreshToken { return .success(current) }
-                let outcome = await self.refreshToken(cred: cred)
-                if case .success(let refreshed) = outcome,
-                   !KimiAccountStore.shared.updateWorkBuddyCredentialAfterRefresh(id: accountID, previous: cred, refreshed: refreshed) {
-                    return .failed(LanguageManager.tr("账号凭据已变更，请稍后重试"))
-                }
-                return outcome
-            }
-            refreshTasks[accountID] = created
-            return created
+        refreshLock.lock()
+        if let existing = refreshTasks[accountID] {
+            refreshLock.unlock()
+            return await existing.value
         }
+        let task = Task { () -> RefreshOutcome in
+            guard let current = KimiAccountStore.shared.freshAccount(id: accountID)?.workBuddyCredential,
+                  current.uid == cred.uid else { return .failed(LanguageManager.tr("账号凭据已变更，请稍后重试")) }
+            if current.accessToken != cred.accessToken || current.refreshToken != cred.refreshToken { return .success(current) }
+            let outcome = await self.refreshToken(cred: cred)
+            if case .success(let refreshed) = outcome,
+               !KimiAccountStore.shared.updateWorkBuddyCredentialAfterRefresh(id: accountID, previous: cred, refreshed: refreshed) {
+                return .failed(LanguageManager.tr("账号凭据已变更，请稍后重试"))
+            }
+            return outcome
+        }
+        refreshTasks[accountID] = task
+        refreshLock.unlock()
 
         let refreshed = await task.value
-        refreshLock.withLock {
-            if refreshTasks[accountID] == task { refreshTasks.removeValue(forKey: accountID) }
-        }
+        refreshLock.lock()
+        if refreshTasks[accountID] == task { refreshTasks.removeValue(forKey: accountID) }
+        refreshLock.unlock()
         return refreshed
     }
 
     // MARK: - 刷新 Token
 
+    /// 官方刷新端点（与桌面客户端一致）：POST /v2/plugin/auth/token/refresh，
+    /// refreshToken 走 X-Refresh-Token 头。Keycloak 原生 refresh_token grant
+    /// 在 console client 上已被服务端禁用（unauthorized_client），必须走此通道。
+    /// 注意：服务端每次都会轮换 refreshToken，成功后需用新 token 对覆盖本地存储——
+    /// 旧 refreshToken 随轮换作废，不保存新对会导致账号无法续期。
+    /// 会话已被服务端重置时刷新返回 12153（refresh token issued before the user
+    /// session started），这种情况只能重新登录，与社区方案（workbuddy-checkin /
+    /// workbuddy-switch）的处理一致。
     private func refreshToken(cred: WorkBuddyCredential) async -> RefreshOutcome {
         guard !cred.refreshToken.isEmpty else { return .failed(LanguageManager.tr("账号凭证缺失")) }
         var req = URLRequest(url: URL(string: baseURL + "/v2/plugin/auth/token/refresh")!)
@@ -384,8 +600,21 @@ final class WorkBuddyService {
 
     // MARK: - 构建请求
 
-    private static let workBuddyIdentityVersion = "5.11.3"
+    /// 本机安装的 WorkBuddy.app 版本号，用于客户端身份头；取不到时兜底。
+    /// 2026-10-23 起服务端对 billing/meter 接口强制校验客户端身份（缺失返回 403
+    /// code=10085「请求不合法」，表现为一池账号全部「登录失效」），身份值需与官方客户端一致。
+    private static let workBuddyIdentityVersion: String = {
+        let url = WorkBuddyService.preferredWorkBuddyAppURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: url),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let version = info["CFBundleShortVersionString"] as? String,
+              !version.isEmpty else {
+            return "5.11.3"  // 当前固定适配版本；正常路径读本机 Info.plist 走不到兜底
+        }
+        return version
+    }()
 
+    /// 客户端身份头：与官方客户端保持一致，缺失会被服务端判为「请求不合法」(403/10085)
     private static func applyIdentityHeaders(to req: inout URLRequest) {
         req.setValue("WorkBuddy", forHTTPHeaderField: "X-IDE-Type")
         req.setValue("WorkBuddy", forHTTPHeaderField: "X-IDE-Name")
@@ -415,11 +644,343 @@ final class WorkBuddyService {
         return req
     }
 
+    // MARK: - 读取当前激活账号
+
+    /// 读取 auth 文件里的 account.uid，用于判断哪个账号当前在 WorkBuddy 中登录。
+    func currentActiveUID() -> String? {
+        guard let data = try? Data(contentsOf: authFileURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let uid = (json["account"] as? [String: Any])?["uid"] as? String else {
+            return nil
+        }
+        return uid
+    }
+
+    /// 将面板别名写入客户端已有的 displayName 字段，仅改变界面展示，不修改昵称或凭证。
+    func syncDisplayNameToCurrentAccount() {
+        guard var json = readAuthJSONWithRetry(),
+              let accountInfo = json["account"] as? [String: Any],
+              let uid = accountInfo["uid"] as? String,
+              let account = KimiAccountStore.shared.freshAccounts().first(where: {
+                  $0.provider == .workbuddy && $0.workBuddyCredential?.uid == uid
+              }) else { return }
+        let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var changed = false
+
+        func applyAlias(to object: inout [String: Any]) {
+            if alias.isEmpty {
+                changed = object.removeValue(forKey: "displayName") != nil || changed
+            } else if object["displayName"] as? String != alias {
+                object["displayName"] = alias
+                changed = true
+            }
+        }
+
+        var currentAccount = accountInfo
+        applyAlias(to: &currentAccount)
+        for key in ["accounts", "allAccounts"] {
+            guard var list = json[key] as? [[String: Any]] else { continue }
+            for index in list.indices where (list[index]["uid"] as? String) == uid {
+                applyAlias(to: &list[index])
+            }
+            json[key] = list
+        }
+        guard changed, backupAuthFile() else { return }
+        json["account"] = currentAccount
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? data.write(to: authFileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authFileURL.path)
+    }
+
+    /// 仅用于比较已关联账号的本地快照，不作为身份认证。两种凭据都须属于同一会话，且轮换方向一致。
+    private func sessionOrder(_ lhs: WorkBuddyCredential, _ rhs: WorkBuddyCredential) -> ComparisonResult? {
+        guard lhs.uid == rhs.uid, lhs.domain == rhs.domain else { return nil }
+        var orders: [ComparisonResult] = []
+        for (left, right) in [(lhs.accessToken, rhs.accessToken), (lhs.refreshToken, rhs.refreshToken)] {
+            guard let a = decodeJWTPayload(left), let b = decodeJWTPayload(right),
+                  let sid = (a["sid"] ?? a["session_state"]) as? String, !sid.isEmpty,
+                  sid == (b["sid"] ?? b["session_state"]) as? String,
+                  let issuer = a["iss"] as? String, issuer == b["iss"] as? String,
+                  let x = a["iat"] as? Double, let y = b["iat"] as? Double else { return nil }
+            if left == right { continue }
+            guard x != y else { return nil }
+            orders.append(x > y ? .orderedDescending : .orderedAscending)
+        }
+        guard let order = orders.first, orders.allSatisfy({ $0 == order }) else { return nil }
+        return order
+    }
+
+    /// 客户端退出后优先比较共同基线；双方均已轮换时，再检查同一会话的签发顺序。
+    func protectOutgoingSession(targetUID: String) -> Bool {
+        guard let uid = currentActiveUID(), !uid.isEmpty else { return false }
+        if uid == targetUID { return true }
+        let store = KimiAccountStore.shared
+        guard let account = store.freshAccounts().first(where: { $0.provider == .workbuddy && $0.workBuddyCredential?.uid == uid }),
+              let saved = account.workBuddyCredential,
+              let live = addCurrentAccount()?.workBuddyCredential, live.uid == uid,
+              !live.refreshToken.isEmpty, !live.accessToken.isEmpty else { return false }
+        if live.refreshToken != saved.refreshToken || live.accessToken != saved.accessToken {
+            var onlyClientChanged = false
+            if let data = saved.authSnapshot,
+               let base = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let rt = decryptField(base["refreshToken"]), let at = decryptField(base["accessToken"]) {
+                if live.refreshToken == rt && live.accessToken == at { return true }
+                onlyClientChanged = saved.refreshToken == rt && saved.accessToken == at
+            }
+            if !onlyClientChanged {
+                switch sessionOrder(live, saved) {
+                case .orderedAscending: return true // 面板较新，不用客户端旧值覆盖。
+                case .orderedDescending: break     // 客户端较新，继续执行比较后写入及回读。
+                default: return false
+                }
+            }
+        }
+        return store.mergeWorkBuddySession(id: account.id, previous: saved) { value in
+            let lastCheckin = value.lastCheckinDate
+            value = live
+            value.lastCheckinDate = lastCheckin
+        }
+    }
+
+    // MARK: - 切换账号（写 auth 文件）
+
+    /// 切换账号：调用方必须先结束 WorkBuddy 进程。
+    /// 快照只保留账号资料；access/refresh Token 始终以账号池中最新值为准并重新加密写回，
+    /// 避免历史快照里的旧 Token 覆盖后续刷新结果。
+    @discardableResult
+    func switchTo(account: KimiAccount) -> Bool {
+        guard let cred = account.workBuddyCredential else { return false }
+        guard var curJson = readAuthJSONWithRetry() else { return false }
+
+        let previousUID = (curJson["account"] as? [String: Any])?["uid"] as? String
+        if previousUID == cred.uid { return true }
+
+        var accountObj = (curJson["account"] as? [String: Any]) ?? [:]
+        var authObj = (curJson["auth"] as? [String: Any]) ?? [:]
+        if let accountData = cred.accountSnapshot,
+           let snapAccount = try? JSONSerialization.jsonObject(with: accountData) as? [String: Any] {
+            accountObj = snapAccount
+        }
+        if let authData = cred.authSnapshot,
+           let snapAuth = try? JSONSerialization.jsonObject(with: authData) as? [String: Any] {
+            authObj = snapAuth
+        }
+
+        guard let encryptedNickname = fieldValueForWrite(cred.nickname),
+              let encryptedAccessToken = fieldValueForWrite(cred.accessToken),
+              let encryptedRefreshToken = fieldValueForWrite(cred.refreshToken) else {
+            return false
+        }
+
+        accountObj["uid"] = cred.uid
+        accountObj["nickname"] = encryptedNickname
+        if let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+            accountObj["displayName"] = alias
+        } else {
+            accountObj.removeValue(forKey: "displayName")
+        }
+        authObj["accessToken"] = encryptedAccessToken
+        authObj["refreshToken"] = encryptedRefreshToken
+        authObj["domain"] = cred.domain
+        authObj["tokenType"] = "Bearer"
+        updateAuthTimestamps(&authObj, accessToken: cred.accessToken, refreshToken: cred.refreshToken)
+
+        for key in ["accounts", "allAccounts"] {
+            guard var list = curJson[key] as? [[String: Any]], !list.isEmpty else { continue }
+            if let index = list.firstIndex(where: { ($0["uid"] as? String) == cred.uid }) {
+                list[index].merge(accountObj) { _, new in new }
+            } else {
+                // 目标不在池里时只插入，绝不覆盖其他账号条目——覆盖会让原账号从
+                // WorkBuddy 账号池里被抹掉，客户端 reconcile 也救不回来
+                list.insert(accountObj, at: 0)
+            }
+            curJson[key] = list
+        }
+
+        guard backupAuthFile() else { return false }
+        curJson["account"] = accountObj
+        curJson["auth"] = authObj
+
+        guard let newData = try? JSONSerialization.data(withJSONObject: curJson, options: [.prettyPrinted, .sortedKeys]) else {
+            return false
+        }
+        do {
+            try newData.write(to: authFileURL, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authFileURL.path)
+            guard currentActiveUID() == cred.uid else { return false }
+            // 记录本次实际交给客户端的基线；若并发续期已更新账号池，不回退它。
+            if let agreed = try? JSONSerialization.data(withJSONObject: authObj, options: [.sortedKeys]) {
+                _ = KimiAccountStore.shared.mergeWorkBuddySession(id: account.id, previous: cred) { $0.authSnapshot = agreed }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 按 JWT 的 exp/iat 同步认证文件里的时间戳（毫秒），避免客户端按旧快照时间误判会话过期。
+    private func updateAuthTimestamps(
+        _ authObj: inout [String: Any],
+        accessToken: String,
+        refreshToken: String,
+    ) {
+        let now = Date().timeIntervalSince1970
+        let accessExpiry = tokenExpiryDate(accessToken)
+        let refreshExpiry = tokenExpiryDate(refreshToken)
+        let issuedAt = decodeJWTPayload(accessToken)?["iat"] as? Double
+
+        if let accessExpiry {
+            authObj["expiresAt"] = Int(accessExpiry.timeIntervalSince1970 * 1000)
+            authObj["expiresIn"] = Int(max(0, accessExpiry.timeIntervalSince1970 - now))
+        }
+        if let refreshExpiry {
+            authObj["refreshExpiresAt"] = Int(refreshExpiry.timeIntervalSince1970 * 1000)
+            authObj["refreshExpiresIn"] = Int(max(0, refreshExpiry.timeIntervalSince1970 - now))
+        }
+        authObj["lastRefreshTime"] = Int((issuedAt ?? now) * 1000)
+    }
+
+    private func readAuthJSONWithRetry() -> [String: Any]? {
+        for attempt in 0..<3 {
+            if let data = try? Data(contentsOf: authFileURL),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return json
+            }
+            if attempt < 2 {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+        return nil
+    }
+
+    /// 备份当前认证文件：目录 0700、文件 0600，仅保留最近 20 份。
+    private func backupAuthFile() -> Bool {
+        let fileManager = FileManager.default
+        let backupDir = authFileURL.deletingLastPathComponent()
+            .appendingPathComponent("auth-backups", isDirectory: true)
+        do {
+            try fileManager.createDirectory(
+                at: backupDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupDir.path)
+            let ts = ISO8601DateFormatter().string(from: Date())
+                .replacingOccurrences(of: ":", with: "-")
+            let backupURL = backupDir.appendingPathComponent("workbuddy-desktop.\(ts).info")
+            try fileManager.copyItem(at: authFileURL, to: backupURL)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+
+            let backups = try fileManager.contentsOfDirectory(
+                at: backupDir,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ).filter { $0.lastPathComponent.hasPrefix("workbuddy-desktop.") && $0.pathExtension == "info" }
+            // 历史备份统一收紧权限；清理失败不影响本次切换
+            for file in backups {
+                try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
+            let sorted = (try? backups.sorted {
+                let lhs = try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+                let rhs = try $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+                return lhs > rhs
+            }) ?? []
+            for old in sorted.dropFirst(20) {
+                try? fileManager.removeItem(at: old)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - 启动 / 重启 WorkBuddy
+
+    private static let workBuddyBundleIdentifiers: Set<String> = [
+        "com.tencent.workbuddy.mac",   // WorkBuddy 5.11.3 实际 Bundle ID
+        "com.tencent.WorkBuddy",       // 旧版兜底
+    ]
+
+    private var runningWorkBuddyApps: [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter {
+            Self.workBuddyBundleIdentifiers.contains($0.bundleIdentifier ?? "")
+                || $0.bundleURL?.lastPathComponent == "WorkBuddy.app"
+        }
+    }
+
+    private var workBuddyAppURL: URL? {
+        let defaultURL = Self.preferredWorkBuddyAppURL
+        if FileManager.default.fileExists(atPath: defaultURL.path) { return defaultURL }
+        for identifier in Self.workBuddyBundleIdentifiers {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    func isWorkBuddyRunning() -> Bool {
+        !runningWorkBuddyApps.isEmpty
+    }
+
+    /// 请求 WorkBuddy 退出并等待进程真正结束；优雅退出超时后才强制结束。
+    func terminateWorkBuddy() async -> Bool {
+        let apps = runningWorkBuddyApps
+        guard !apps.isEmpty else { return true }
+        for app in apps { app.terminate() }
+        for _ in 0..<50 {
+            if !isWorkBuddyRunning() { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        for app in apps where !app.isTerminated { app.forceTerminate() }
+        for _ in 0..<30 {
+            if !isWorkBuddyRunning() { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return !isWorkBuddyRunning()
+    }
+
+    /// 启动 WorkBuddy；返回是否成功拉起。
+    @discardableResult
+    func openWorkBuddy() async -> Bool {
+        guard let url = workBuddyAppURL else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        // 从 Electron 工具启动本应用时，继承的运行模式可能让 WorkBuddy 作为 Node 启动后立刻退出。
+        // Electron 只在变量非空时进入 Node 模式；显式覆盖，避免外部 Node 参数也传给客户端。
+        configuration.environment = ["ELECTRON_RUN_AS_NODE": "", "NODE_OPTIONS": ""]
+        do {
+            let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            return !app.isTerminated
+        } catch {
+            return false
+        }
+    }
+
+    func restartWorkBuddy(completion: (@MainActor () -> Void)? = nil) {
+        Task {
+            guard await terminateWorkBuddy() else {
+                await MainActor.run { completion?() }
+                return
+            }
+            await openWorkBuddy()
+            await MainActor.run { completion?() }
+        }
+    }
+
     // MARK: - JWT 工具
 
     private func isTokenExpiringSoon(_ token: String, withinHours hours: Double = 1) -> Bool {
         guard let expiry = tokenExpiryDate(token) else { return true }
         return expiry.timeIntervalSinceNow < hours * 3600
+    }
+
+    /// access token 签发是否超过 maxAgeDays 天。服务端不定期清理/重置会话（表现为
+    /// 网关 401 / refresh 12153），实测被官方客户端使用过的会话更容易存活，因此用
+    /// 官方刷新端点定期保活（社区方案 workbuddy-switch 每日保活 / workbuddy-checkin
+    /// 过期前 24h 预刷新，同思路）。token 换新后 iat 刷新，实际间隔约为 maxAgeDays 天一次。
+    private func isTokenStale(_ token: String, maxAgeDays: Double = 1) -> Bool {
+        guard let iat = decodeJWTPayload(token)?["iat"] as? Double else { return false }
+        return Date().timeIntervalSince1970 - iat > maxAgeDays * 86400
     }
 
     private func tokenExpiryDate(_ token: String) -> Date? {

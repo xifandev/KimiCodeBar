@@ -2075,6 +2075,9 @@ private enum AccountHoverMessage {
         case .workbuddy:
             let model = KimiCodeBarModel.shared
             var messages: [String] = []
+            if let error = model.accountWorkBuddySwitchErrors[account.id] {
+                messages.append(LanguageManager.tr("切换失败：%@", arguments: [error]))
+            }
             if let error = model.accountCheckinErrors[account.id] {
                 messages.append(LanguageManager.tr("签到失败：%@", arguments: [error]))
             }
@@ -2435,10 +2438,14 @@ private struct ProviderFoldCard: View {
         .onHover { isHoveredHeader = $0 }
     }
 
-    /// 仅对支持汇总的服务显示总额。
+    /// 组摘要：仅对有数值总额的服务商聚合（WorkBuddy / Qoder CN 积分、DeepSeek 余额）；
+    /// Kimi / Antigravity 配额是百分比窗口，求和无意义，不显示 Σ
     @ViewBuilder
     private var summaryView: some View {
         switch provider {
+        case .workbuddy:
+            let total = accounts.reduce(0.0) { $0 + (model.accountWorkBuddyCredits[$1.id]?.remaining ?? 0) }
+            summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
         case .qoderCN:
             let total = accounts.reduce(0.0) { $0 + (qoderManager.credits[$1.id]?.remaining ?? 0) }
             summaryLabel(icon: "sparkle", text: "\(Int(floor(total)))")
@@ -2605,6 +2612,11 @@ private struct PhoneCopyIcon: View {
 
 // MARK: - WorkBuddy 积分卡片
 
+/// WorkBuddy 积分卡片：极简单行布局，与 DeepSeek 卡同款节奏。
+/// [小 logo] 账号名 [当前标签] ............ ✦ 积分 [启动按钮]
+///
+/// 启动按钮：点击 → 写配置（如有快照切换）→ 重启 WorkBuddy 客户端。
+/// 积分用星星图标 ✦ 暗示（区别于余额 ¥ 符号）。
 private struct WorkBuddyCard: View {
     let account: KimiAccount
     /// 单账号形态下由卡片自己画悬停气泡；放进多账号列表时关闭，交给列表层绘制
@@ -2613,6 +2625,7 @@ private struct WorkBuddyCard: View {
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
 
+    @State private var isHoveredLaunch = false
     /// 复制手机号的轻提示（由卡片级 overlay 渲染，避免被卡片圆角裁剪）
     @State private var showCopiedToast = false
     /// 悬停整卡时展示签到问题气泡
@@ -2631,8 +2644,24 @@ private struct WorkBuddyCard: View {
         return false
     }
 
+    /// 该账号是否是当前 WorkBuddy 客户端登录的账号
+    private var isActive: Bool {
+        model.workBuddyActiveUID == account.workBuddyCredential?.uid
+    }
+
+    /// 签到警告：API 失败才显示；未探测 / 进行中 / 已签不显示图标
+    private var checkinWarning: String? {
+        model.accountCheckinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
+    }
+
+    /// 账号切换失败原因
+    private var switchError: String? {
+        model.accountWorkBuddySwitchErrors[account.id].map { languageManager.tr("切换失败：%@", arguments: [$0]) }
+    }
+
+    /// 是否显示警示图标：签到或切换失败才显示
     private var showsWarningIcon: Bool {
-        model.accountCheckinErrors[account.id] != nil
+        checkinWarning != nil || switchError != nil
     }
 
     /// 悬停卡片时展示的完整信息：错误优先，其次临期积分（统一由 AccountHoverMessage 生成）
@@ -2656,6 +2685,7 @@ private struct WorkBuddyCard: View {
                 .lineLimit(1)
                 .layoutPriority(1)
 
+            // 签到 / 切换警示：失败才显示；悬停卡片看原因
             if showsWarningIcon {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
@@ -2667,8 +2697,14 @@ private struct WorkBuddyCard: View {
                 PhoneCopyIcon(phone: phone, copiedToast: $showCopiedToast)
             }
 
+            // 标签：仅展示「当前」
+            if isActive {
+                tagPill(languageManager.tr("当前"), color: .kimiBlue)
+            }
+
             Spacer(minLength: 8)
 
+            // 右侧：积分 / 状态 / 启动按钮
             if isLoading && credits == nil {
                 LoadingRing()
                     .frame(width: 12, height: 12)
@@ -2684,13 +2720,32 @@ private struct WorkBuddyCard: View {
                         .foregroundStyle(.kimiTextPrimary)
                         .lineLimit(1)
 
-                    if credits.isExpiringSoon {
-                        Image(systemName: "clock.badge.exclamationmark")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.orange)
-                    }
+                // 临期积分：仅 7 天内到期时显示时钟标记，悬停看具体数量与时间
+                if credits.isExpiringSoon {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
                 }
+                }
+
+                // 启动按钮：设为主账号 → 写该账号到 auth 文件 → 重启 WorkBuddy（切换 + 启动）
+                Button(action: {
+                    model.setPrimaryAccount(account.id)
+                    model.launchWorkBuddy(account: account)
+                }) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isHoveredLaunch ? .kimiTextPrimary : .kimiTextSecondary)
+                        .frame(width: 22, height: 22)
+                        .background(isHoveredLaunch ? Color.kimiTextPrimary.opacity(0.14) : Color.kimiTextPrimary.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .onHover { isHoveredLaunch = $0 }
+                .help(languageManager.tr("启动 WorkBuddy"))
             } else if case .unauthorized = state {
+                // 登录失效：仅显示红字提示（WorkBuddy 只支持本地读取，不提供在线重新授权）
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10, weight: .medium))
@@ -2741,6 +2796,16 @@ private struct WorkBuddyCard: View {
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
+    }
+
+    private func tagPill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -6967,7 +7032,17 @@ final class KimiCodeBarModel: ObservableObject {
     // MARK: - WorkBuddy 集成
     /// 每个账号的积分（key = account UUID），失败时保留旧值
     @Published var accountWorkBuddyCredits: [UUID: WorkBuddyCredits] = [:]
+    /// 每个账号的签到日期（UUID → "yyyy-MM-dd"），仅用于内部判断今日是否已签
+    @Published var accountCheckinDates: [UUID: String] = [:]
+    /// 每个账号的签到失败原因（UUID → 错误描述）；签到正常 / 已签到时无记录，面板只在失败时展示
     @Published var accountCheckinErrors: [UUID: String] = [:]
+    /// WorkBuddy 账号切换失败原因（UUID → 错误描述）
+    @Published var accountWorkBuddySwitchErrors: [UUID: String] = [:]
+    private var workBuddySwitchInProgress = false
+    /// WorkBuddy 客户端是否在运行
+    @Published var isWorkBuddyRunning = false
+    /// 当前在 WorkBuddy 中登录的账号 uid（读 auth 文件得到）
+    @Published var workBuddyActiveUID: String?
     /// 当前在 Qoder CN 中登录的账号 uid（解密 auth.v1.dat 得到）
     @Published var qoderActiveUID: String?
 
@@ -7051,6 +7126,7 @@ final class KimiCodeBarModel: ObservableObject {
     /// Kimi 服务端每次刷新都会轮换 refresh_token，两次并发刷新会导致第二次被判定为 unauthorized。
     private var isRefreshing = false
 
+    /// WorkBuddy 串行刷新（签到 + 积分）进行中时置 true，防止定时器与手动触发重叠。
     private var isRefreshingWorkBuddy = false
 
     /// 当前是否已配置可用凭证（决定菜单栏是否提示去设置）
@@ -7112,12 +7188,17 @@ final class KimiCodeBarModel: ObservableObject {
     ///   仅手动点「刷新」按钮时传 true；后台场景（启动、定时器、面板打开、
     ///   设置窗口 onAppear）一律传 false，避免界面无谓闪烁。
     /// - Note: 正在刷新时直接跳过，避免并发刷新同一个 refresh_token 导致服务端轮换冲突。
+    ///   WorkBuddy 账号的签到 + 积分刷新也随此入口统一触发（内部有独立的重入保护）。
+    /// - Important: 三条刷新轨道互相独立、互不等待——WorkBuddy 的防风控随机延时
+    ///   （签到 3~10 分钟/账号、刷额度 3~10 秒/账号）绝不能阻塞其他平台的刷新：
+    ///   isRefreshing 只覆盖下方非 WB 的并行刷新并在其完成时复位；WB 有自己的
+    ///   isRefreshingWorkBuddy 闸门。后续改动禁止把 WB 的等待逻辑并入总闸门。
     func refresh(showsLoading: Bool = true) {
         guard !isRefreshing else { return }
         isRefreshing = true
         refreshCliActiveAccount()
         refreshAllAccounts(showsLoading: showsLoading)
-        refreshWorkBuddyAccount()
+        refreshWorkBuddyAccounts()
         // 「当前账号」探测要解密客户端本地登录态（触发钥匙串授权弹窗），
         // 只在用户已托管该服务商账号时才做——否则装了 Qoder 但没添加的
         // 用户一打开面板就会被索要 Mac 密码。
@@ -7256,7 +7337,9 @@ final class KimiCodeBarModel: ObservableObject {
             accountCodexQuotas = [:]
             accountStates = [:]
             accountWorkBuddyCredits = [:]
+            accountCheckinDates = [:]
             accountCheckinErrors = [:]
+            accountWorkBuddySwitchErrors = [:]
             syncPrimaryCompat()
             return
         }
@@ -7269,7 +7352,9 @@ final class KimiCodeBarModel: ObservableObject {
         accountCodexQuotas = accountCodexQuotas.filter { validIDs.contains($0.key) }
         accountStates = accountStates.filter { validIDs.contains($0.key) }
         accountWorkBuddyCredits = accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
+        accountCheckinDates = accountCheckinDates.filter { validIDs.contains($0.key) }
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
+        accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
 
         for account in snapshot.accounts
         where account.provider != .workbuddy && account.provider != .qoderCN
@@ -7424,6 +7509,7 @@ final class KimiCodeBarModel: ObservableObject {
                 self.accountCodexQuotas = self.accountCodexQuotas.filter { validIDs.contains($0.key) }
                 self.accountStates = self.accountStates.filter { validIDs.contains($0.key) }
                 self.accountWorkBuddyCredits = self.accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
+                self.accountCheckinDates = self.accountCheckinDates.filter { validIDs.contains($0.key) }
                 self.accountCheckinErrors = self.accountCheckinErrors.filter { validIDs.contains($0.key) }
                 if showsLoading {
                     self.isLoading = false
@@ -7654,7 +7740,9 @@ final class KimiCodeBarModel: ObservableObject {
         accountCodexQuotas.removeValue(forKey: id)
         accountStates.removeValue(forKey: id)
         accountWorkBuddyCredits.removeValue(forKey: id)
+        accountCheckinDates.removeValue(forKey: id)
         accountCheckinErrors.removeValue(forKey: id)
+        accountWorkBuddySwitchErrors.removeValue(forKey: id)
         syncPrimaryCompat()
     }
 
@@ -7678,7 +7766,6 @@ final class KimiCodeBarModel: ObservableObject {
         KimiAccountStore.shared.setPrimaryAccount(id)
         primaryAccountID = id
         syncPrimaryCompat()
-        if primaryAccount?.provider == .workbuddy { refreshWorkBuddyAccount() }
     }
 
     /// 重新授权：对指定账号重走设备授权流程，成功后替换其 token 并更新账号标识。
@@ -7815,7 +7902,8 @@ final class KimiCodeBarModel: ObservableObject {
                 return errorDescription(error)
             }
         case .workbuddy:
-            return LanguageManager.tr("此平台不支持手动添加账号")
+            // WorkBuddy 走独立 addWorkBuddyAccount()（读本地 auth 文件），这里兜底返回错误
+            return LanguageManager.tr("WorkBuddy 账号请用本地读取方式添加")
         case .antigravity:
             return LanguageManager.tr("Antigravity 账号请使用 Google 授权登录")
         case .qoderCN:
@@ -7869,7 +7957,8 @@ final class KimiCodeBarModel: ObservableObject {
                 return errorDescription(error)
             }
         case .workbuddy:
-            return LanguageManager.tr("此平台不支持修改 API Key")
+            // WorkBuddy Key 不可修改（认证态由 WorkBuddy 客户端管理）
+            return LanguageManager.tr("WorkBuddy 账号 Key 由 WorkBuddy 客户端管理")
         case .antigravity:
             return LanguageManager.tr("Antigravity 账号请使用重新授权")
         case .qoderCN:
@@ -7967,50 +8056,121 @@ final class KimiCodeBarModel: ObservableObject {
 
     // MARK: - WorkBuddy 集成
 
-    private var workBuddyRefreshAccount: KimiAccount? {
-        if let primaryAccount, primaryAccount.provider == .workbuddy { return primaryAccount }
-        return accounts.first { $0.provider == .workbuddy }
-    }
+    /// 刷新 WorkBuddy 账号的积分 + 运行状态，并顺带完成每日签到。
+    /// 由 refresh() 统一触发（启动 / 定时器 / 面板打开 / 手动刷新）。
+    ///
+    /// 签到与积分刷新解耦：
+    /// - 积分：每次调用都会重新查询，保证面板数据新鲜。账号之间随机延时 3~10 秒，
+    ///   避免批量刷新集中打服务端触发风控（防风控硬下限，与网络耗时无关）。
+    /// - 签到：已拆到独立的后台调度链 startWorkBuddyCheckinChain()（账号间随机延时 3~10 分钟），
+    ///   此处只负责保证链在跑。
+    /// - 多账号串行执行，同一时刻只有一个刷新轮在跑（isRefreshingWorkBuddy 守卫）。
+    func refreshWorkBuddyAccounts() {
+        isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
+        workBuddyActiveUID = WorkBuddyService.shared.currentActiveUID()
+        WorkBuddyService.shared.syncDisplayNameToCurrentAccount()
+        // 签到调度链幂等启动：已在跑则直接跳过，链内部按「今日未签」逐个推进
+        startWorkBuddyCheckinChain()
 
-    private func refreshWorkBuddyAccount() {
-        guard !isRefreshingWorkBuddy,
-              let id = workBuddyRefreshAccount?.id,
-              let account = KimiAccountStore.shared.freshAccount(id: id) else { return }
+        let wbAccounts = accounts.filter { $0.provider == .workbuddy }
+        guard !wbAccounts.isEmpty, !isRefreshingWorkBuddy else { return }
         isRefreshingWorkBuddy = true
-        accountStates[id] = .loading
 
         Task {
-            defer { isRefreshingWorkBuddy = false }
-            let today = WorkBuddyService.todayString()
-            let service = WorkBuddyService.shared
-            if account.workBuddyCredential?.lastCheckinDate != today {
-                let result = await service.checkin(account: account)
-                guard accounts.contains(where: { $0.id == id }) else { return }
-                switch result {
-                case .claimed, .alreadyCheckedIn:
-                    KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: id, date: today)
-                    accountCheckinErrors.removeValue(forKey: id)
-                case .inactive:
-                    accountCheckinErrors.removeValue(forKey: id)
-                case .failed(let message):
-                    accountCheckinErrors[id] = message
+            // 本轮刷新真正拉取成功的账号集合：排序时只有这些账号的积分才可信，
+            // 失败/未加载的账号即使字典里残留旧积分也必须沉底
+            var succeededIDs = Set<UUID>()
+            for account in wbAccounts {
+                await MainActor.run { accountStates[account.id] = .loading }
+
+                let refreshed = KimiAccountStore.shared.freshAccount(id: account.id) ?? account
+                let outcome = await WorkBuddyService.shared.fetchCredits(account: refreshed)
+                await MainActor.run {
+                    switch outcome {
+                    case .success(let credits):
+                        accountWorkBuddyCredits[account.id] = credits
+                        succeededIDs.insert(account.id)
+                        accountStates[account.id] = .loaded
+                    case .unauthorized:
+                        // SSO session 失效：清掉旧积分避免 UI 残留显示，状态置 unauthorized 触发红字 + 重新授权按钮
+                        accountWorkBuddyCredits.removeValue(forKey: account.id)
+                        accountStates[account.id] = .unauthorized
+                    case .failed(let msg):
+                        accountStates[account.id] = .failed(msg)
+                    }
+                }
+
+                // 账号之间随机延时 3~10 秒（最后一个除外），风控防连发
+                if account.id != wbAccounts.last?.id {
+                    let delaySeconds = Double.random(in: 3...10)
+                    try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
                 }
             }
-
-            guard let latest = KimiAccountStore.shared.freshAccount(id: id) else { return }
-            let outcome = await service.fetchCredits(account: latest)
-            guard accounts.contains(where: { $0.id == id }) else { return }
-            switch outcome {
-            case .success(let credits):
-                accountWorkBuddyCredits[id] = credits
-                accountStates[id] = .loaded
-            case .unauthorized:
-                accountWorkBuddyCredits.removeValue(forKey: id)
-                accountStates[id] = .unauthorized
-            case .failed(let message):
-                accountStates[id] = .failed(message)
+            await MainActor.run {
+                self.isRefreshingWorkBuddy = false
+                self.applyCreditsAutoSort(for: .workbuddy, succeeded: succeededIDs)
             }
-            if primaryAccountID == id { syncPrimaryCompat() }
+        }
+    }
+
+    // MARK: - WorkBuddy 签到调度链（账号间随机延时 3~10 分钟，慢签防风控）
+
+    /// 正在运行的签到链任务；非 nil 表示链在跑。链全部签完或被取消后置回 nil。
+    @MainActor private var workBuddyCheckinTask: Task<Void, Never>?
+
+    /// WorkBuddy 每日签到调度链（防风控设计）：
+    /// 串行后台任务，每轮从磁盘读最新账号，找第一个「今日未成功签到」的 WorkBuddy
+    /// 账号调服务端幂等签到接口。服务端状态是唯一权威，本地日期只作展示记录、
+    /// 不做跳过依据：每轮全量探测，服务端回「今日已签」即确认本轮已完成（含手动签到），
+    /// 同步本地记录；刷新时刻调整时服务端状态自动翻转，不会漏签。
+    /// 新签到成功后账号间随机睡 3~10 分钟防风控；纯探测（服务端回已签）只睡 30~60 秒。
+    /// 本轮全部尝试过即退出，等下次刷新再启动。App 退出后链随之中断，下次启动自动续探。
+    /// 失败原因记入 accountCheckinErrors 显示警示图标，lastCheckinDate 不更新，后续轮次自动重试。
+    @MainActor
+    private func startWorkBuddyCheckinChain() {
+        guard workBuddyCheckinTask == nil else { return }
+        workBuddyCheckinTask = Task { @MainActor in
+            defer { self.workBuddyCheckinTask = nil }
+            var attemptedThisPass = Set<UUID>()
+            while !Task.isCancelled {
+                let today = WorkBuddyService.todayString()
+                // 以磁盘最新数据为准：链运行期间 token / 签到日期可能已被自己或其他流程更新
+                let pending = KimiAccountStore.shared.freshAccounts()
+                    .filter { $0.provider == .workbuddy && !attemptedThisPass.contains($0.id) }
+                guard let account = pending.first else { return }
+                attemptedThisPass.insert(account.id)
+
+                let result = await WorkBuddyService.shared.checkin(account: account)
+                switch result {
+                case .claimed:
+                    KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
+                    self.accountCheckinDates[account.id] = today
+                    self.accountCheckinErrors.removeValue(forKey: account.id)
+                case .alreadyCheckedIn:
+                    // 服务端确认本轮已签（含手动签到）：同步本地记录，供展示与核对
+                    KimiAccountStore.shared.updateWorkBuddyCheckinDate(id: account.id, date: today)
+                    self.accountCheckinDates[account.id] = today
+                    self.accountCheckinErrors.removeValue(forKey: account.id)
+                case .inactive:
+                    // 活动未开放：不算失败，也不写入签到日期
+                    self.accountCheckinErrors.removeValue(forKey: account.id)
+                case .failed(let message):
+                    // 签到失败：记录原因，面板卡片显示警示图标；lastCheckinDate 未更新，后续轮次自动重试
+                    self.accountCheckinErrors[account.id] = message
+                }
+
+                // 还有未探测账号时继续：新签到睡 3~10 分钟防风控，纯探测睡 30~60 秒；
+                // 本轮全部尝试过即退出，等下次刷新再启动
+                let remaining = KimiAccountStore.shared.freshAccounts()
+                    .filter { $0.provider == .workbuddy && !attemptedThisPass.contains($0.id) }
+                guard !remaining.isEmpty else { return }
+                let delaySeconds: Double
+                switch result {
+                case .claimed: delaySeconds = Double.random(in: 3...10) * 60
+                default: delaySeconds = Double.random(in: 30...60)
+                }
+                try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+            }
         }
     }
 
@@ -8052,6 +8212,8 @@ final class KimiCodeBarModel: ObservableObject {
     private func remainingCredits(for account: KimiAccount, succeeded: Set<UUID>) -> Double? {
         guard succeeded.contains(account.id) else { return nil }
         switch account.provider {
+        case .workbuddy:
+            return accountWorkBuddyCredits[account.id]?.remaining
         case .qoderCN:
             return QoderAccountManager.shared.credits[account.id]?.remaining
         case .minimaxCode:
@@ -8061,6 +8223,33 @@ final class KimiCodeBarModel: ObservableObject {
         default:
             return nil
         }
+    }
+
+    /// 从本地 auth 文件添加当前 WorkBuddy 登录账号。
+    /// 成功返回 nil，失败返回错误描述。
+    func addWorkBuddyAccount() -> String? {
+        guard let newAccount = WorkBuddyService.shared.addCurrentAccount() else {
+            return LanguageManager.tr("未检测到 WorkBuddy 登录信息，请先在 WorkBuddy 中登录")
+        }
+        let store = KimiAccountStore.shared
+        // Dedup by WB uid (accountIdentifier)
+        if let existing = store.freshAccounts().first(where: { $0.provider == .workbuddy && $0.accountIdentifier == newAccount.accountIdentifier }),
+           let saved = existing.workBuddyCredential, let imported = newAccount.workBuddyCredential {
+            guard store.mergeWorkBuddySession(id: existing.id, previous: saved, change: { value in
+                let lastCheckin = value.lastCheckinDate
+                value = imported
+                value.lastCheckinDate = lastCheckin
+            }) else { return LanguageManager.tr("账号凭据已变更，请稍后重试") }
+        } else {
+            store.addAccount(newAccount)
+        }
+        store.ensurePrimaryAccount()
+        let snapshot = store.snapshot
+        accounts = snapshot.accounts
+        primaryAccountID = snapshot.primaryAccountID
+        refresh(showsLoading: false)
+        // refresh() 内部已统一触发 WorkBuddy 签到 + 积分刷新
+        return nil
     }
 
     /// 从本机 Codex CLI 的 auth.json 添加当前 ChatGPT 登录账号。
@@ -8225,9 +8414,47 @@ final class KimiCodeBarModel: ObservableObject {
         NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
+    /// 切换到指定 WorkBuddy 账号并启动客户端。
+    /// 顺序：结束客户端 → 等待进程退出 → 写认证文件 → 启动 → 校验当前 UID。
+    /// WorkBuddy 5.11.3 会监听认证文件外部修改，运行中直接写入会被客户端回写覆盖。
+    func launchWorkBuddy(account: KimiAccount) {
+        let accountID = account.id
+        accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
+        Task { @MainActor in
+            guard !workBuddySwitchInProgress else { return }
+            workBuddySwitchInProgress = true
+            defer { workBuddySwitchInProgress = false }
+            let wasRunning = WorkBuddyService.shared.isWorkBuddyRunning()
+            guard await WorkBuddyService.shared.terminateWorkBuddy() else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法退出 WorkBuddy，请稍后重试")
+                isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
+                return
+            }
+            guard let latest = KimiAccountStore.shared.freshAccount(id: accountID),
+                  let uid = latest.workBuddyCredential?.uid,
+                  WorkBuddyService.shared.protectOutgoingSession(targetUID: uid) else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法确认当前会话已保存，未覆盖 WorkBuddy 登录信息")
+                if wasRunning { _ = await WorkBuddyService.shared.openWorkBuddy() }
+                isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
+                return
+            }
+            guard WorkBuddyService.shared.switchTo(account: latest) else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("切换账号失败：无法写入 WorkBuddy 登录信息")
+                return
+            }
+            guard await WorkBuddyService.shared.openWorkBuddy() else {
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法启动 WorkBuddy")
+                return
+            }
+            accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
+            isWorkBuddyRunning = true
+            workBuddyActiveUID = WorkBuddyService.shared.currentActiveUID()
+        }
+    }
+
     /// 切换到指定 Qoder CN 账号并重启客户端。
     /// 先把该账号的加密快照写回 auth 文件（使 Qoder CN 启动后使用该账号），
-    /// 再终止旧进程并重新启动。
+    /// 再终止旧进程并重新启动。机制与 WorkBuddy 切换一致，但快照为密文原样写回。
     func launchQoder(account: KimiAccount) {
         QoderService.shared.switchTo(account: account)
         QoderService.shared.restartQoder { [weak self] in
