@@ -9,10 +9,7 @@ struct WorkBuddyCredits: Equatable {
     let expiryDate: Date?
 
     var remainingText: String {
-        var text = String(format: "%.2f", remaining)
-        while text.last == "0" { text.removeLast() }
-        if text.last == "." { text.removeLast() }
-        return text
+        "\(Int(floor(remaining)))"
     }
 
     var expiringText: String? {
@@ -353,6 +350,10 @@ final class WorkBuddyService {
 
         let now = Date()
         let activeAccounts = accounts.filter { acc in
+            let units = [acc["CapacityUnit"], acc["OriginUnit"]].compactMap { $0 as? String }
+            guard units.isEmpty || units.allSatisfy({ $0.caseInsensitiveCompare("credits") == .orderedSame }) else {
+                return false
+            }
             guard let expiry = parseBillingDate(acc["CycleEndTime"] ?? acc["ExpiredTime"]) else { return true }
             return expiry > now
         }
