@@ -2691,6 +2691,7 @@ private struct WorkBuddyCard: View {
                         .monospacedDigit()
                         .foregroundStyle(.kimiTextPrimary)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                 if credits.isExpiringSoon {
                     Image(systemName: "clock.badge.exclamationmark")

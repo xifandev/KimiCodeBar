@@ -9,7 +9,10 @@ struct WorkBuddyCredits: Equatable {
     let expiryDate: Date?
 
     var remainingText: String {
-        "\(Int(floor(remaining)))"
+        var text = String(format: "%.2f", remaining)
+        while text.last == "0" { text.removeLast() }
+        if text.last == "." { text.removeLast() }
+        return text
     }
 
     var expiringText: String? {
@@ -348,11 +351,17 @@ final class WorkBuddyService {
         let d = resp?["Data"] as? [String: Any]
         let accounts = d?["Accounts"] as? [[String: Any]] ?? []
 
+        let now = Date()
+        let activeAccounts = accounts.filter { acc in
+            guard let expiry = parseBillingDate(acc["CycleEndTime"] ?? acc["ExpiredTime"]) else { return true }
+            return expiry > now
+        }
+
         var total: Double = 0
         var tierName = ""
         var nearestExpiry: Date?
         var nearestExpiryCredits: Double = 0
-        for acc in accounts {
+        for acc in activeAccounts {
             let cycleRemain = preciseRemain(acc)
             total += cycleRemain
             if tierName.isEmpty, cycleRemain > 0,
@@ -360,15 +369,14 @@ final class WorkBuddyService {
                 tierName = name
             }
             guard cycleRemain > 0,
-                  let expiry = parseBillingDate(acc["CycleEndTime"] ?? acc["ExpiredTime"]),
-                  expiry > Date() else { continue }
+                  let expiry = parseBillingDate(acc["CycleEndTime"] ?? acc["ExpiredTime"]) else { continue }
             if nearestExpiry == nil || expiry < nearestExpiry! {
                 nearestExpiry = expiry
                 nearestExpiryCredits = cycleRemain
             }
         }
         if tierName.isEmpty {
-            for acc in accounts {
+            for acc in activeAccounts {
                 if let name = acc["PackageName"] as? String, !name.isEmpty {
                     tierName = name
                     break
