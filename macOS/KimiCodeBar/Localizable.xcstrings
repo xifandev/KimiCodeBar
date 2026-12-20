@@ -1409,13 +1409,13 @@
         }
       }
     },
-    "启动 WorkBuddy": {
-      "extractionState": "stale",
+    "启动 WorkBuddy Lite": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Launch WorkBuddy"
+            "value": "Launch WorkBuddy Lite"
           }
         }
       }
@@ -3775,13 +3775,13 @@
         }
       }
     },
-    "重启 WorkBuddy": {
-      "extractionState": "stale",
+    "重启 WorkBuddy Lite": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restart WorkBuddy"
+            "value": "Restart WorkBuddy Lite"
           }
         }
       }
@@ -4160,13 +4160,13 @@
         }
       }
     },
-    "无法退出 WorkBuddy，请稍后重试": {
+    "无法退出 WorkBuddy Lite，请稍后重试": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unable to quit WorkBuddy. Please try again later."
+            "value": "Unable to quit WorkBuddy Lite. Please try again later."
           }
         }
       }
@@ -4194,13 +4194,13 @@
         }
       }
     },
-    "无法启动 WorkBuddy": {
+    "无法启动 WorkBuddy Lite": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unable to launch WorkBuddy."
+            "value": "Unable to launch WorkBuddy Lite."
           }
         }
       }

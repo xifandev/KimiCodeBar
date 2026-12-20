@@ -46,7 +46,7 @@ final class WorkBuddyService {
         .appendingPathComponent("Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info")
 
     private static let preferredWorkBuddyAppURL: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Applications/WorkBuddy 定制版.app")
+        .appendingPathComponent("Code/WorkBuddyLite/WorkBuddy Lite.app")
 
     private let session: URLSession
     private let baseURL = "https://copilot.tencent.com"
@@ -801,6 +801,7 @@ final class WorkBuddyService {
     private var runningWorkBuddyApps: [NSRunningApplication] {
         NSWorkspace.shared.runningApplications.filter {
             Self.workBuddyBundleIdentifiers.contains($0.bundleIdentifier ?? "")
+                || $0.bundleURL?.lastPathComponent == Self.preferredWorkBuddyAppURL.lastPathComponent
                 || $0.bundleURL?.lastPathComponent == "WorkBuddy.app"
         }
     }
@@ -808,6 +809,8 @@ final class WorkBuddyService {
     private var workBuddyAppURL: URL? {
         let defaultURL = Self.preferredWorkBuddyAppURL
         if FileManager.default.fileExists(atPath: defaultURL.path) { return defaultURL }
+        // Lite shares its bundle ID with the official app. Don't silently switch installations.
+        if FileManager.default.fileExists(atPath: defaultURL.deletingLastPathComponent().path) { return nil }
         for identifier in Self.workBuddyBundleIdentifiers {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
                 return url

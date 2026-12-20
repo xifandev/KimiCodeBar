@@ -2714,7 +2714,7 @@ private struct WorkBuddyCard: View {
                 .buttonStyle(.plain)
                 .cursor(.pointingHand)
                 .onHover { isHoveredLaunch = $0 }
-                .help(languageManager.tr("启动 WorkBuddy"))
+                .help(languageManager.tr("启动 WorkBuddy Lite"))
             } else if case .unauthorized = state {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -8330,7 +8330,7 @@ final class KimiCodeBarModel: ObservableObject {
             defer { workBuddySwitchInProgress = false }
             let wasRunning = WorkBuddyService.shared.isWorkBuddyRunning()
             guard await WorkBuddyService.shared.terminateWorkBuddy() else {
-                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法退出 WorkBuddy，请稍后重试")
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法退出 WorkBuddy Lite，请稍后重试")
                 isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
                 return
             }
@@ -8347,7 +8347,7 @@ final class KimiCodeBarModel: ObservableObject {
                 return
             }
             guard await WorkBuddyService.shared.openWorkBuddy() else {
-                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法启动 WorkBuddy")
+                accountWorkBuddySwitchErrors[accountID] = LanguageManager.tr("无法启动 WorkBuddy Lite")
                 return
             }
             accountWorkBuddySwitchErrors.removeValue(forKey: accountID)
