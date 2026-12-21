@@ -95,7 +95,6 @@ final class LaunchAtLoginManager: ObservableObject {
     }
 }
 
-@main
 struct KimiCodeBarApp: App {
     @StateObject private var themeManager = ThemeManager.shared
 
@@ -2610,8 +2609,10 @@ private struct WorkBuddyCard: View {
 
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
+    @AppStorage(codeBuddyCLIAccountKey, store: .standard) private var codeBuddyCLIAccountID = ""
 
     @State private var isHoveredLaunch = false
+    @State private var isHoveredCLI = false
     @State private var showCopiedToast = false
     @State private var isHoveredCard = false
 
@@ -2632,6 +2633,39 @@ private struct WorkBuddyCard: View {
         model.workBuddyActiveUID == account.workBuddyCredential?.uid
     }
 
+    private var isCLISelected: Bool {
+        codeBuddyCLIAccountID == account.id.uuidString
+    }
+
+    private var canSelectCLI: Bool {
+        account.workBuddyCredential?.supportsCodeBuddyCLI == true && state != .unauthorized
+    }
+
+    // 仅更改后续桥接请求使用的 UUID，不切换桌面端或主账号。
+    private var cliChoice: some View {
+        Button {
+            guard isCLISelected || canSelectCLI else { return }
+            codeBuddyCLIAccountID = isCLISelected ? "" : account.id.uuidString
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isCLISelected ? "checkmark.circle.fill" : "circle")
+                LText(isCLISelected ? "DSH CLI 已选" : "设为 DSH CLI")
+            }
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(isCLISelected ? Color.kimiBlue : (isHoveredCLI ? .kimiTextPrimary : .kimiTextSecondary))
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background((isCLISelected ? Color.kimiBlue : .kimiTextPrimary).opacity(isHoveredCLI ? 0.18 : 0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .cursor(.pointingHand)
+        .onHover { isHoveredCLI = $0 }
+        .accessibilityLabel(languageManager.tr(isCLISelected ? "取消 DSH CLI 选择" : "设为 DSH CLI"))
+        .help(languageManager.tr(isCLISelected ? "取消 DSH CLI 选择" : "所有 DSH WorkBuddy 会话从下次请求起使用此账号的积分，已有对话会携带历史。不影响桌面端。"))
+    }
+
     private var checkinWarning: String? {
         model.accountCheckinErrors[account.id].map { languageManager.tr("签到失败：%@", arguments: [$0]) }
     }
@@ -2648,7 +2682,7 @@ private struct WorkBuddyCard: View {
         AccountHoverMessage.make(for: account)
     }
 
-    var body: some View {
+    private var accountSummary: some View {
         HStack(spacing: 8) {
             Image("workbuddy-logo")
                 .resizable()
@@ -2656,24 +2690,28 @@ private struct WorkBuddyCard: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 16, height: 16)
 
-            Text(model.displayName(for: account))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.kimiTextSecondary)
-                .lineLimit(1)
-                .layoutPriority(1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(model.displayName(for: account))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.kimiTextSecondary)
+                        .lineLimit(1)
 
-            if showsWarningIcon {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-            }
+                    if showsWarningIcon {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                    }
 
-            if let phone = account.phone?.trimmingCharacters(in: .whitespacesAndNewlines), !phone.isEmpty {
-                PhoneCopyIcon(phone: phone, copiedToast: $showCopiedToast)
-            }
+                    if let phone = account.phone?.trimmingCharacters(in: .whitespacesAndNewlines), !phone.isEmpty {
+                        PhoneCopyIcon(phone: phone, copiedToast: $showCopiedToast)
+                    }
 
-            if isActive {
-                tagPill(languageManager.tr("当前"), color: .kimiBlue)
+                    if isActive {
+                        tagPill(languageManager.tr("桌面端"), color: .kimiBlue)
+                    }
+                }
+                if canSelectCLI || isCLISelected { cliChoice }
             }
 
             Spacer(minLength: 8)
@@ -2731,8 +2769,12 @@ private struct WorkBuddyCard: View {
                     .foregroundStyle(.kimiTextTertiary)
             }
         }
+    }
+
+    var body: some View {
+        accountSummary
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 8)
         .background(Color.kimiCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hovering in
@@ -7670,6 +7712,9 @@ final class KimiCodeBarModel: ObservableObject {
         let wasPrimary = (primaryAccountID == id)
 
         store.removeAccount(id: id)
+        if UserDefaults.standard.string(forKey: codeBuddyCLIAccountKey) == id.uuidString {
+            UserDefaults.standard.set("", forKey: codeBuddyCLIAccountKey)
+        }
         let remaining = store.snapshot.accounts
         if wasPrimary, let removedIndex, remaining.indices.contains(removedIndex) {
             store.setPrimaryAccount(remaining[removedIndex].id)

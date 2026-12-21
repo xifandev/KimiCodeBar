@@ -298,6 +298,26 @@
         }
       }
     },
+    "设为 DSH CLI": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Use for DSH CLI" } } }
+    },
+    "DSH CLI 已选": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "DSH CLI selected" } } }
+    },
+    "取消 DSH CLI 选择": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Deselect for DSH CLI" } } }
+    },
+    "所有 DSH WorkBuddy 会话从下次请求起使用此账号的积分，已有对话会携带历史。不影响桌面端。": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "All DSH WorkBuddy chats use this account’s credits from the next request. Existing chats include their history. The desktop app is unaffected." } } }
+    },
+    "桌面端": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Desktop" } } }
+    },
     "G": {},
     "Gemini 5小时": {
       "extractionState": "stale",
