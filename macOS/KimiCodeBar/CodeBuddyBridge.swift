@@ -16,18 +16,25 @@ extension WorkBuddyCredential {
 enum KimiCodeBarEntry {
     @MainActor static func main() {
         let mode = CommandLine.arguments.dropFirst().first
-        guard mode == "--dsh-chat" || mode == "--dsh-models" else {
+        if mode == "--dsh-credential" {
+            guard CommandLine.arguments.count == 2 else { exit(1) }
+            do { try CodeBuddyAgent.credential() } catch { exit(1) }
+            return
+        }
+        guard mode == "--dsh-chat" || mode == "--dsh-models" || mode == "--dsh-agent" else {
             KimiCodeBarApp.main()
             return
         }
         signal(SIGPIPE, SIG_IGN)
         do {
             guard CommandLine.arguments.count == 2 else { throw BridgeFailure.invalid }
-            if mode == "--dsh-models" { try CodeBuddyBridge.catalog() }
+            if mode == "--dsh-agent" { try CodeBuddyAgent.run() }
+            else if mode == "--dsh-models" { try CodeBuddyBridge.catalog() }
             else { try CodeBuddyBridge.run() }
         } catch {
             // Never forward arbitrary CLI exceptions, stderr, RPC payloads or login data.
-            try? CodeBuddyBridge.emit(["error": (error as? BridgeFailure)?.rawValue ?? "transport"])
+            let code = (error as? BridgeFailure)?.rawValue ?? (error as? AgentFailure)?.rawValue ?? "transport"
+            try? CodeBuddyBridge.emit(["error": code])
             exit(1)
         }
     }
