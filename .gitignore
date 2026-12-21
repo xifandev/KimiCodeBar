@@ -48,5 +48,8 @@ desktop.ini
 # Local workspace data
 .workbuddy/
 
+# Local plugins (kept out of the GitHub repository)
+Plugins/dsh-workbuddy/
+
 # Local troubleshooting screenshots (auxiliary, not part of the repo)
 troubleshooting/
