@@ -15,14 +15,16 @@ extension WorkBuddyCredential {
 @main
 enum KimiCodeBarEntry {
     @MainActor static func main() {
-        guard CommandLine.arguments.dropFirst().first == "--dsh-chat" else {
+        let mode = CommandLine.arguments.dropFirst().first
+        guard mode == "--dsh-chat" || mode == "--dsh-models" else {
             KimiCodeBarApp.main()
             return
         }
         signal(SIGPIPE, SIG_IGN)
         do {
             guard CommandLine.arguments.count == 2 else { throw BridgeFailure.invalid }
-            try CodeBuddyBridge.run()
+            if mode == "--dsh-models" { try CodeBuddyBridge.catalog() }
+            else { try CodeBuddyBridge.run() }
         } catch {
             // Never forward arbitrary CLI exceptions, stderr, RPC payloads or login data.
             try? CodeBuddyBridge.emit(["error": (error as? BridgeFailure)?.rawValue ?? "transport"])
@@ -34,6 +36,7 @@ enum KimiCodeBarEntry {
 private enum BridgeFailure: String, Error {
     case invalid, unselected, unavailable, cli, model, login, quota, refused, timeout, transport, tool, incomplete
     case toolSession, toolName, toolInput, permission, unsupportedRPC
+    case imageModel, imageRead, imageSize
 }
 
 private enum CodeBuddyBridge {
@@ -43,6 +46,25 @@ private enum CodeBuddyBridge {
         let effort: String?
         let prompt: String
         let tools: [Tool]?
+        let images: [Image]?
+    }
+
+    struct Image: Decodable {
+        let id: String
+        let mimeType: String
+        let data: String
+
+        func validate(index: Int) throws -> Int {
+            guard id == "image-\(index + 1)",
+                  ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(mimeType),
+                  let decoded = Data(base64Encoded: data), !decoded.isEmpty, decoded.count <= 4_194_304,
+                  decoded.base64EncodedString() == data else { throw BridgeFailure.imageRead }
+            return decoded.count
+        }
+
+        func content() -> Object {
+            ["type": "image", "data": data, "mimeType": mimeType]
+        }
     }
 
     struct Tool: Decodable {
@@ -60,7 +82,11 @@ private enum CodeBuddyBridge {
     }
 
     static func emit(_ frame: [String: String]) throws {
-        var data = try JSONEncoder().encode(frame)
+        try emitObject(frame)
+    }
+
+    static func emitObject(_ frame: Object) throws {
+        var data = try JSONSerialization.data(withJSONObject: frame)
         data.append(10)
         try FileHandle.standardOutput.write(contentsOf: data)
     }
@@ -78,7 +104,7 @@ private enum CodeBuddyBridge {
     static func run() throws {
         var data = Data()
         while let chunk = try FileHandle.standardInput.read(upToCount: 65536), !chunk.isEmpty {
-            guard data.count + chunk.count <= 2_097_152 else { throw BridgeFailure.invalid }
+            guard data.count + chunk.count <= 50_331_648 else { throw BridgeFailure.imageSize }
             data.append(chunk)
         }
         guard let request = try? JSONDecoder().decode(Request.self, from: data),
@@ -86,7 +112,23 @@ private enum CodeBuddyBridge {
               [nil, "minimal", "low", "medium", "high", "xhigh", "max"].contains(request.effort),
               request.prompt.hasPrefix("DSH conversation:\n"), !request.prompt.contains("\0")
         else { throw BridgeFailure.invalid }
+        try execute(request)
+    }
 
+    static func catalog() throws {
+        // ACP session/new returns the local official catalog; no prompt is sent.
+        try execute(Request(model: "deepseek-v4.1-flash", effort: nil,
+                            prompt: "DSH conversation:\n[]", tools: nil, images: nil), catalogOnly: true)
+    }
+
+    private static func execute(_ request: Request, catalogOnly: Bool = false) throws {
+        let images = request.images ?? []
+        guard images.count <= 8 else { throw BridgeFailure.imageSize }
+        var imageBytes = 0
+        for (index, image) in images.enumerated() {
+            imageBytes += try image.validate(index: index)
+            guard imageBytes <= 33_554_432 else { throw BridgeFailure.imageSize }
+        }
         let tools = request.tools ?? []
         let declarations = try tools.map { try $0.declaration() }
         let allowed = Set(tools.map(\.id))
@@ -144,9 +186,11 @@ private enum CodeBuddyBridge {
         """)
         // Skip the secondary CLI prompt only for delegation. Never combine this
         // mode with built-in filesystem, shell, browser or external MCP tools.
-        var args = ["--acp", "--model", request.model, "--max-turns", "1", "--strict-mcp-config",
-                    "--tools", tools.isEmpty ? "" : "DelegateTool", "--permission-mode", tools.isEmpty ? "dontAsk" : "bypassPermissions",
-                    "--setting-sources", "user", "--system-prompt", instructions]
+        var args = ["--acp"]
+        if !catalogOnly { args += ["--model", request.model] }
+        args += ["--max-turns", "1", "--strict-mcp-config",
+                 "--tools", tools.isEmpty ? "" : "DelegateTool", "--permission-mode", tools.isEmpty ? "dontAsk" : "bypassPermissions",
+                 "--setting-sources", "user", "--system-prompt", instructions]
         if let effort = request.effort { args += ["--effort", effort] }
         task.arguments = args
 
@@ -164,18 +208,47 @@ private enum CodeBuddyBridge {
             task.waitUntilExit()
         }
         let acp = ACP(input: input.fileHandleForWriting, output: output.fileHandleForReading)
-        _ = try acp.request(1, "initialize", ["protocolVersion": 1, "clientCapabilities": Object(),
-                                              "clientInfo": ["name": "KimiCodeBar", "version": "1"]])
+        let initialized = try acp.request(1, "initialize", ["protocolVersion": 1, "clientCapabilities": Object(),
+                                                            "clientInfo": ["name": "KimiCodeBar", "version": "1"]])
         let session = try acp.request(2, "session/new", ["cwd": cwd, "mcpServers": [Object]()])
         guard let sid = session["sessionId"] as? String, let models = session["models"] as? Object,
-              models["currentModelId"] as? String == request.model else { throw BridgeFailure.model }
+              catalogOnly || models["currentModelId"] as? String == request.model else { throw BridgeFailure.model }
+        let available = models["availableModels"] as? [Object] ?? []
+        if catalogOnly {
+            let entries: [Object] = available.compactMap { item in
+                guard let id = item["modelId"] as? String,
+                      id.range(of: #"\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}\z"#, options: .regularExpression) != nil
+                else { return nil }
+                let meta = item["_meta"] as? Object ?? [:]
+                let options = meta["effortOptions"] as? [Object] ?? []
+                let efforts = options.compactMap { $0["value"] as? String }
+                    .filter { ["minimal", "low", "medium", "high", "xhigh", "max"].contains($0) }
+                return ["id": id, "supportsImages": meta["supportsImages"] as? Bool ?? false,
+                        "efforts": efforts]
+            }
+            try emitObject(["models": entries])
+            return
+        }
+        if !images.isEmpty {
+            let capabilities = initialized["agentCapabilities"] as? Object
+            let prompts = capabilities?["promptCapabilities"] as? Object
+            let selected = available.first { $0["modelId"] as? String == request.model }
+            let meta = selected?["_meta"] as? Object
+            guard prompts?["image"] as? Bool == true, meta?["supportsImages"] as? Bool == true
+            else { throw BridgeFailure.imageModel }
+        }
         if !tools.isEmpty {
             _ = try acp.request(3, "_codebuddy.ai/delegateToolsChanged", ["sessionId": sid, "changeType": "added", "tools": declarations])
         }
         // End this CLI step on the first structured delegation. DSH receives a
         // native tool call and sends its actual result in the next request.
+        var prompt: [Object] = [["type": "text", "text": request.prompt]]
+        for image in images {
+            prompt.append(["type": "text", "text": "Harness attachment \(image.id) follows. Match it to the image reference in the JSON conversation."])
+            prompt.append(image.content())
+        }
         let result = try acp.request(4, "session/prompt", ["sessionId": sid,
-            "prompt": [["type": "text", "text": request.prompt]]], session: sid, allowed: allowed)
+            "prompt": prompt], session: sid, allowed: allowed)
         if let proposal = acp.proposal {
             try emit(proposal)
             try emit(["done": "ok"])
