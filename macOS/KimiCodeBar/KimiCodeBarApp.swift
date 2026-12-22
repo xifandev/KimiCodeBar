@@ -245,15 +245,14 @@ struct KimiLabel: View {
                     .monospacedDigit()
             }
         } else if model.primaryAccount?.provider == .codex {
-            // Codex 主账号：复用 Kimi 的 7D/5H/月 行式渲染；K/Kimi 品牌前缀样式不适用，归一到 compact
+            // Codex 主账号：复用 Kimi 的 7D/5H 行式渲染；K/Kimi 品牌前缀样式不适用，归一到 compact
             if let primary = model.primaryAccount,
                let cQuota = model.accountCodexQuotas[primary.id] {
                 let scheme: MenuBarDisplayScheme = model.menuBarDisplayScheme == .singleLine ? .singleLine : .compact
                 Image(nsImage: MenuBarTextRenderer.image(
                     scheme: scheme,
                     weekly: cQuota.weekly?.usedPercent,
-                    fiveHour: cQuota.session?.usedPercent ?? 0,
-                    monthly: cQuota.monthly?.usedPercent
+                    fiveHour: cQuota.session?.usedPercent ?? 0
                 ))
             } else {
                 Text(model.text)
@@ -274,8 +273,7 @@ struct KimiLabel: View {
             Image(nsImage: MenuBarTextRenderer.image(
                 scheme: model.menuBarDisplayScheme,
                 weekly: quota.weekly?.percentage,
-                fiveHour: quota.fiveHour.percentage,
-                monthly: quota.monthly?.percentage
+                fiveHour: quota.fiveHour.percentage
             ))
         } else {
             Text(model.text)
@@ -321,9 +319,9 @@ enum MenuBarDisplayScheme: String, CaseIterable, Identifiable {
 // MARK: - 多账号卡片显示风格
 
 enum MultiAccountCardStyle: String, CaseIterable, Identifiable {
-    /// 经典风格：大百分比 + 分割线 + 进度条 + 标题/重置时间分列
+    /// 经典风格：大百分比 + 分割线 + 进度条 + 标题/重置时间分列（本周 / 5小时）
     case classic
-    /// 极简风格：标签 + 百分比 + 进度条 + 重置时间，单行紧凑
+    /// 极简风格：7天 / 5时 单行紧凑，月限额在卡片底部独立专区展示
     case minimal
 
     var id: String { rawValue }
@@ -349,16 +347,17 @@ enum MenuBarTextRenderer {
     private static let textColor = Color.black
 
     /// weekly 为 nil 表示新会员体系（月度计费套餐）没有 7 天窗口，7D 行不渲染。
-    static func image(scheme: MenuBarDisplayScheme, weekly: Int?, fiveHour: Int, monthly: Int? = nil) -> NSImage {
+    /// 菜单栏只展示 7 天与 5 小时，月限额统一不在菜单栏展示。
+    static func image(scheme: MenuBarDisplayScheme, weekly: Int?, fiveHour: Int) -> NSImage {
         switch scheme {
         case .compact:
-            return compactImage(weekly: weekly, fiveHour: fiveHour, monthly: monthly)
+            return compactImage(weekly: weekly, fiveHour: fiveHour)
         case .kPrefix:
-            return prefixImage(prefix: "K", weekly: weekly, fiveHour: fiveHour, monthly: monthly)
+            return prefixImage(prefix: "K", weekly: weekly, fiveHour: fiveHour)
         case .kimiPrefix:
-            return prefixImage(prefix: "Kimi", weekly: weekly, fiveHour: fiveHour, monthly: monthly)
+            return prefixImage(prefix: "Kimi", weekly: weekly, fiveHour: fiveHour)
         case .singleLine:
-            return singleLineImage(weekly: weekly, fiveHour: fiveHour, monthly: monthly)
+            return singleLineImage(weekly: weekly, fiveHour: fiveHour)
         }
     }
 
@@ -427,13 +426,9 @@ enum MenuBarTextRenderer {
     }
 
     /// 原始紧凑样式：48pt 宽，两行 7D/5H。
-    /// 这是用户已经深度微调过的样式，原封不动保留。
-    /// 后端返回月限额时追加第三行「月」，整体加高以容纳三行。
-    /// 新会员体系没有 7 天窗口（weekly 为 nil）时跳过 7D 行，只渲染 5H（+月）。
-    private static func compactImage(weekly: Int?, fiveHour: Int, monthly: Int?) -> NSImage {
-        let rowCount = (weekly != nil ? 1 : 0) + 1 + (monthly != nil ? 1 : 0)
-
-        let content = VStack(alignment: .trailing, spacing: rowCount >= 3 ? -2 : -1) {
+    /// 新会员体系没有 7 天窗口（weekly 为 nil）时跳过 7D 行，只渲染 5H。
+    private static func compactImage(weekly: Int?, fiveHour: Int) -> NSImage {
+        let content = VStack(alignment: .trailing, spacing: -1) {
             if let weekly {
                 HStack(spacing: 2) {
                     Text("7D")
@@ -456,33 +451,19 @@ enum MenuBarTextRenderer {
                     .monospacedDigit()
                     .frame(width: 30, alignment: .trailing)
             }
-            if let monthly {
-                HStack(spacing: 2) {
-                    // 「月」为单字，靠右对齐贴近百分比数字，与 7D/5H 行的右边缘节奏一致
-                    Text("月")
-                        .font(.system(size: 10, weight: .medium, design: .default))
-                        .monospacedDigit()
-                        .frame(width: 16, alignment: .trailing)
-                    Text(percentageText(monthly))
-                        .font(percentageFont(for: monthly))
-                        .monospacedDigit()
-                        .frame(width: 30, alignment: .trailing)
-                }
-            }
         }
         .foregroundStyle(textColor)
-        .frame(width: 48, height: rowCount >= 3 ? 32 : 20, alignment: .trailing)
+        .frame(width: 48, height: 20, alignment: .trailing)
 
         return render(content)
     }
 
     /// 前缀样式：K / Kimi 作为左侧大字号前缀，右侧上下两行百分比。
-    /// 有月限额时追加第三行百分比，整体加高。新会员体系 weekly 为 nil 时首行跳过。
-    private static func prefixImage(prefix: String, weekly: Int?, fiveHour: Int, monthly: Int?) -> NSImage {
+    /// 新会员体系 weekly 为 nil 时首行跳过。
+    private static func prefixImage(prefix: String, weekly: Int?, fiveHour: Int) -> NSImage {
         let prefixWidth: CGFloat = prefix == "K" ? 14 : 38
         let percentageWidth: CGFloat = 36
         let totalWidth: CGFloat = prefixWidth + 3 + percentageWidth
-        let rowCount = (weekly != nil ? 1 : 0) + 1 + (monthly != nil ? 1 : 0)
 
         let content = HStack(alignment: .center, spacing: 3) {
             Text(prefix)
@@ -501,22 +482,16 @@ enum MenuBarTextRenderer {
                     .font(percentageFont(for: fiveHour))
                     .monospacedDigit()
                     .frame(width: percentageWidth, alignment: .trailing)
-                if let monthly {
-                    Text(percentageText(monthly))
-                        .font(percentageFont(for: monthly))
-                        .monospacedDigit()
-                        .frame(width: percentageWidth, alignment: .trailing)
-                }
             }
         }
         .foregroundStyle(textColor)
-        .frame(width: totalWidth, height: rowCount >= 3 ? 34 : 20, alignment: .trailing)
+        .frame(width: totalWidth, height: 20, alignment: .trailing)
 
         return render(content)
     }
 
-    /// 单行样式：Kimi 84% · 6%（有月限额时追加 · 32%；新会员体系无 7 天窗口时从 5h 开始）
-    private static func singleLineImage(weekly: Int?, fiveHour: Int, monthly: Int?) -> NSImage {
+    /// 单行样式：Kimi 84% · 6%（新会员体系无 7 天窗口时从 5h 开始）
+    private static func singleLineImage(weekly: Int?, fiveHour: Int) -> NSImage {
         let content = HStack(spacing: 4) {
             Text("Kimi")
                 .font(.system(size: 12, weight: .bold, design: .default))
@@ -530,13 +505,6 @@ enum MenuBarTextRenderer {
             Text(percentageText(fiveHour))
                 .font(.system(size: 12, weight: .medium, design: .default))
                 .monospacedDigit()
-            if let monthly {
-                Text("·")
-                    .font(.system(size: 12, weight: .medium))
-                Text(percentageText(monthly))
-                    .font(.system(size: 12, weight: .medium, design: .default))
-                    .monospacedDigit()
-            }
         }
         .foregroundStyle(textColor)
         .frame(height: 20)
@@ -3566,7 +3534,7 @@ private struct SingleAccountQuotaCards: View {
         } else {
             VStack(spacing: 8) {
                 // 卡片自带 .frame(maxWidth: .infinity)，HStack 随字段有无自动均分：
-                // 老套餐为本周/5小时双列（有月限额时三列），新会员体系无 7 天窗口，为 5小时/本月双列。
+                // 有 7 天窗口时为本周/5小时（及月限额）列，新会员体系无 7 天窗口，为 5小时/本月双列。
                 // 首次拉取完成前（quota == nil）无法判断套餐类型，先按老套餐占位，避免布局跳动。
                 HStack(spacing: 12) {
                     if quota == nil || quota?.weekly != nil {
@@ -3616,8 +3584,8 @@ private struct SingleAccountQuotaCards: View {
 
 // MARK: - 多账号配额卡片
 
-/// 多账号：每个账号一张紧凑卡片。头部为账号名与标签，下方复刻单账号 UsageCard 的
-/// 多列等宽布局（本周 / 5小时 / 本月，本月仅后端返回时展示），信息层级与尺寸全面压缩，
+/// 多账号：每个账号一张紧凑卡片。头部为账号名与标签，下方按所选风格展示限额：
+/// 经典为本周/5小时双列，极简为 7天/5时 紧凑行（月限额仅在极简风格底部专区展示，新会员体系无 7 天窗口时隐藏 7 天行），
 /// 多账号时整组高度可控。
 private struct AccountQuotaCard: View {
     let account: KimiAccount
@@ -3707,8 +3675,7 @@ private struct AccountQuotaCard: View {
                 // 根据用户选择的显示风格渲染限额区域
                 switch model.multiAccountCardStyle {
                 case .classic:
-                    // 经典风格：左右双列，大百分比 + 进度条 + 标题/重置时间分列；
-                    // 有月限额时追加第三列，各列等宽自适应。
+                    // 经典风格：左右双列，大百分比 + 进度条 + 标题/重置时间分列，只展示本周与 5 小时。
                     // 新会员体系无 7 天窗口时本周列不渲染（首次拉取前 quota == nil，先按老套餐占位）。
                     HStack(spacing: 12) {
                         if quota == nil || quota?.weekly != nil {
@@ -3734,27 +3701,11 @@ private struct AccountQuotaCard: View {
                             color: .orange,
                             isLoading: isLoadingState
                         )
-
-                        // 月限额仅新会员体系下发，后端未返回时不展示
-                        if let monthly = quota?.monthly {
-                            Rectangle()
-                                .fill(Color.kimiTextPrimary.opacity(0.08))
-                                .frame(width: 1)
-                                .padding(.vertical, 2)
-
-                            CompactQuotaColumn(
-                                title: languageManager.tr("本月用量"),
-                                reset: monthly.timeUntilReset,
-                                percentage: monthly.percentage,
-                                color: .green,
-                                isLoading: isLoadingState
-                            )
-                        }
                     }
 
                 case .minimal:
-                    // 极简风格：单行紧凑，短标签 + 百分比 + 进度条 + 重置时间。
-                    // 新会员体系无 7 天窗口时「7天」行不渲染（首次拉取前 quota == nil，先按老套餐占位）。
+                    // 极简风格：7天 / 5时 单行紧凑排列；月限额放在卡片内部底部的独立专区，
+                    // 用分隔线与上方周期限额区分，后端未返回时不展示。
                     VStack(alignment: .leading, spacing: 6) {
                         if quota == nil || quota?.weekly != nil {
                             MinimalQuotaRow(
@@ -3773,18 +3724,15 @@ private struct AccountQuotaCard: View {
                             color: .orange,
                             isLoading: isLoadingState
                         )
+                    }
 
-                        // 月限额仅新会员体系下发，后端未返回时不展示
-                        if let monthly = quota?.monthly {
-                            MinimalQuotaRow(
-                                label: "月",
-                                reset: monthly.timeUntilReset,
-                                percentage: monthly.percentage,
-                                color: .green,
-                                isLoading: isLoadingState,
-                                labelAlignment: .trailing
-                            )
-                        }
+                    if let monthly = quota?.monthly {
+                        MinimalMonthlySection(
+                            reset: monthly.timeUntilReset,
+                            percentage: monthly.percentage,
+                            isLoading: isLoadingState
+                        )
+                        .padding(.top, 2)
                     }
                 }
 
@@ -3910,14 +3858,12 @@ private struct CompactQuotaColumn: View {
 /// 多账号卡片「极简」风格的单行限额：短标签 + 百分比 + 进度条 + 重置时间，全在一行。
 /// 每个元素尺寸收敛到最小：标签 11pt、百分比 13pt、进度条 3pt、重置时间 10pt。
 private struct MinimalQuotaRow: View {
-    /// 短标签，如「周」「5h」
+    /// 短标签，如「7天」「5时」
     let label: String
     let reset: String?
     let percentage: Int?
     let color: Color
     let isLoading: Bool
-    /// 标签对齐方式：单字标签（如「月」）传 .trailing，贴近右侧百分比数字
-    var labelAlignment: Alignment = .leading
 
     private var clampedPercentage: Int {
         min(percentage ?? 0, 100)
@@ -3939,7 +3885,7 @@ private struct MinimalQuotaRow: View {
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.kimiTextSecondary)
-                .frame(width: 20, alignment: labelAlignment)
+                .frame(width: 20, alignment: .leading)
 
             // 百分比：最小宽度 38pt 保证两行进度条起点对齐，
             // 内容更宽时（如「100%」）自适应撑开，fixedSize 杜绝截断省略号
@@ -3992,6 +3938,88 @@ private struct MinimalQuotaRow: View {
                 .frame(width: 48, alignment: .trailing)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - 极简月额度专区
+
+/// 多账号卡片「极简」风格底部的月额度区域：仍在同一张卡片内，
+/// 顶部一条细分隔线与 7天/5时 分区，下方为完整标题 + 百分比 + 重置时间与通栏进度条。
+private struct MinimalMonthlySection: View {
+    let reset: String?
+    let percentage: Int?
+    let isLoading: Bool
+
+    private var clampedPercentage: Int {
+        min(percentage ?? 0, 100)
+    }
+
+    private var compressedReset: String {
+        guard let reset else { return "--" }
+        var s = reset
+        s = s.replacingOccurrences(of: "后重置", with: "")
+        s = s.replacingOccurrences(of: "小时", with: "时")
+        s = s.replacingOccurrences(of: "分钟", with: "分")
+        return s.isEmpty ? reset : s
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle()
+                .fill(Color.kimiTextPrimary.opacity(0.06))
+                .frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    LText("每月限额")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.kimiTextSecondary)
+
+                    if !isLoading {
+                        if percentage != nil {
+                            Text("\(clampedPercentage)%")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.kimiTextPrimary)
+                        } else {
+                            Text("--")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.kimiTextTertiary)
+                        }
+                    } else {
+                        LoadingRing()
+                            .frame(width: 12, height: 12)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(compressedReset)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.kimiTextTertiary)
+                        .lineLimit(1)
+                }
+
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .frame(height: 3)
+                            .foregroundStyle(Color.kimiTextPrimary.opacity(0.10))
+
+                        Capsule()
+                            .frame(width: proxy.size.width * CGFloat(clampedPercentage) / 100, height: 3)
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [Color.green, Color.green.opacity(0.55)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    }
+                }
+                .frame(height: 3)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -4065,7 +4093,7 @@ private struct MultiAccountCardStylePreview: View {
         }
     }
 
-    // 经典风格预览：标头 + 分割线 + 三列（含本月用量，与真实卡片字段动态展示保持一致）
+    // 经典风格预览：标头 + 分割线 + 两列（本周用量 / 5小时用量）
     private var classicPreview: some View {
         VStack(alignment: .leading, spacing: 6) {
             // 标头
@@ -4080,17 +4108,13 @@ private struct MultiAccountCardStylePreview: View {
                 .fill(Color.kimiTextPrimary.opacity(0.06))
                 .frame(height: 1)
 
-            // 三列
+            // 两列
             HStack(spacing: 8) {
                 PreviewCompactQuotaColumn(title: "本周用量", percentage: 56, reset: "20时38分", color: .kimiBlue)
                 Rectangle()
                     .fill(Color.kimiTextPrimary.opacity(0.08))
                     .frame(width: 1)
                 PreviewCompactQuotaColumn(title: "5小时用量", percentage: 0, reset: "1时38分", color: .orange)
-                Rectangle()
-                    .fill(Color.kimiTextPrimary.opacity(0.08))
-                    .frame(width: 1)
-                PreviewCompactQuotaColumn(title: "本月用量", percentage: 32, reset: "12天3时", color: .green)
             }
         }
         .padding(10)
@@ -4099,7 +4123,7 @@ private struct MultiAccountCardStylePreview: View {
         .frame(maxWidth: 320)
     }
 
-    // 极简风格预览：标头 + 分割线 + 三行紧凑行（含本月用量）
+    // 极简风格预览：标头 + 分割线 + 7天/5时紧凑行 + 底部月额度专区
     private var minimalPreview: some View {
         VStack(alignment: .leading, spacing: 6) {
             // 标头
@@ -4118,8 +4142,40 @@ private struct MultiAccountCardStylePreview: View {
             VStack(alignment: .leading, spacing: 4) {
                 PreviewMinimalRow(label: "7天", percentage: 56, reset: "3天2时", color: .kimiBlue)
                 PreviewMinimalRow(label: "5时", percentage: 0, reset: "2时28分", color: .orange)
-                PreviewMinimalRow(label: "月", percentage: 32, reset: "12天3时", color: .green, labelAlignment: .trailing)
             }
+
+            // 底部月额度专区
+            VStack(alignment: .leading, spacing: 4) {
+                Rectangle()
+                    .fill(Color.kimiTextPrimary.opacity(0.06))
+                    .frame(height: 1)
+
+                HStack(spacing: 5) {
+                    Text("每月限额")
+                        .font(.system(size: 7, weight: .medium))
+                        .foregroundStyle(.kimiTextSecondary)
+                    Text("32%")
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .foregroundStyle(.kimiTextPrimary)
+                    Spacer(minLength: 2)
+                    Text("12天3时")
+                        .font(.system(size: 6))
+                        .foregroundStyle(.kimiTextTertiary)
+                }
+
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .frame(height: 2)
+                            .foregroundStyle(Color.kimiTextPrimary.opacity(0.10))
+                        Capsule()
+                            .frame(width: proxy.size.width * 0.32, height: 2)
+                            .foregroundStyle(Color.green)
+                    }
+                }
+                .frame(height: 2)
+            }
+            .padding(.top, 2)
         }
         .padding(10)
         .background(Color.kimiCardBackground)
@@ -4200,15 +4256,13 @@ private struct PreviewMinimalRow: View {
     let percentage: Int
     let reset: String
     let color: Color
-    /// 与 MinimalQuotaRow 一致：单字标签（如「月」）传 .trailing
-    var labelAlignment: Alignment = .leading
 
     var body: some View {
         HStack(spacing: 5) {
             Text(label)
                 .font(.system(size: 7, weight: .medium))
                 .foregroundStyle(.kimiTextSecondary)
-                .frame(width: 16, alignment: labelAlignment)
+                .frame(width: 16, alignment: .leading)
 
             Text("\(percentage)%")
                 .font(.system(size: 8, weight: .bold, design: .rounded))
@@ -6157,8 +6211,7 @@ struct PanelCustomSettingsView: View {
                                 Image(nsImage: MenuBarTextRenderer.image(
                                     scheme: model.menuBarDisplayScheme,
                                     weekly: quota.weekly?.percentage,
-                                    fiveHour: quota.fiveHour.percentage,
-                                    monthly: quota.monthly?.percentage
+                                    fiveHour: quota.fiveHour.percentage
                                 ))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
@@ -7521,13 +7574,8 @@ final class KimiCodeBarModel: ObservableObject {
         case .kimi:
             if let primaryQuota = accountQuotas[primaryID] {
                 quota = primaryQuota
-                if let weekly = primaryQuota.weekly, let monthly = primaryQuota.monthly {
-                    text = LanguageManager.tr("周 %1$d%% · 5h %2$d%% · 30d %3$d%%", arguments: [weekly.percentage, primaryQuota.fiveHour.percentage, monthly.percentage])
-                } else if let weekly = primaryQuota.weekly {
+                if let weekly = primaryQuota.weekly {
                     text = LanguageManager.tr("周 %1$d%% · 5h %2$d%%", arguments: [weekly.percentage, primaryQuota.fiveHour.percentage])
-                } else if let monthly = primaryQuota.monthly {
-                    // 新会员体系（月度计费套餐）：无 7 天窗口，展示本月 + 5 小时
-                    text = LanguageManager.tr("30d %1$d%% · 5h %2$d%%", arguments: [monthly.percentage, primaryQuota.fiveHour.percentage])
                 } else {
                     text = LanguageManager.tr("5h %d%%", arguments: [primaryQuota.fiveHour.percentage])
                 }
