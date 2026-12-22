@@ -3537,11 +3537,10 @@ private struct SingleAccountQuotaCards: View {
                     )
                 }
 
-                // 月额度单独一行通栏卡片放在下方，避免与周/5小时挤成三列导致文字截断
+                // 月额度单独一行紧凑通栏卡片放在下方，避免与周/5小时挤成三列导致文字截断
                 if let monthly = quota?.monthly {
-                    UsageCard(
+                    CompactMonthlyUsageCard(
                         title: languageManager.tr("本月用量"),
-                        subtitle: nil,
                         percentage: monthly.percentage,
                         reset: monthly.timeUntilReset,
                         color: .green,
@@ -3558,6 +3557,60 @@ private struct SingleAccountQuotaCards: View {
                 }
             }
         }
+    }
+}
+
+/// 单账号底部月额度的紧凑通栏卡片：一行标题 + 百分比 + 重置时间，下方一条细进度条，压低卡片高度。
+private struct CompactMonthlyUsageCard: View {
+    let title: String
+    let percentage: Int
+    let reset: String
+    let color: Color
+    let isLoading: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.kimiTextPrimary)
+
+                if isLoading {
+                    LoadingRing()
+                        .frame(width: 12, height: 12)
+                } else {
+                    Text("\(percentage)%")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.kimiTextPrimary)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(reset)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextSecondary)
+                    .lineLimit(1)
+            }
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .frame(height: 4)
+                        .foregroundStyle(Color.kimiTextPrimary.opacity(0.10))
+
+                    Capsule()
+                        .frame(width: proxy.size.width * CGFloat(min(max(percentage, 0), 100)) / 100, height: 4)
+                        .foregroundStyle(color)
+                }
+            }
+            .frame(height: 4)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.kimiCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
 
