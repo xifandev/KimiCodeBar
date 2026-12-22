@@ -3485,8 +3485,8 @@ private struct CodexQuotaCard: View {
 
 // MARK: - 单账号完整卡片组
 
-/// 单账号：直接展示本周/5小时/本月用量大卡片 + 加油包卡片。
-/// 本周仅老套餐返回（新会员体系无 7 天窗口）、本月仅后端返回时展示。
+/// 单账号：上方本周/5小时用量双列大卡片，月额度单独一行通栏卡片置于下方，再往下为加油包卡片。
+/// 本周仅老套餐返回（新会员体系无 7 天窗口）、月额度仅后端返回时展示。
 private struct SingleAccountQuotaCards: View {
     let account: KimiAccount
 
@@ -3513,9 +3513,8 @@ private struct SingleAccountQuotaCards: View {
             AccountUnauthorizedHint()
         } else {
             VStack(spacing: 8) {
-                // 卡片自带 .frame(maxWidth: .infinity)，HStack 随字段有无自动均分：
-                // 有 7 天窗口时为本周/5小时（及月限额）列，新会员体系无 7 天窗口，为 5小时/本月双列。
-                // 首次拉取完成前（quota == nil）无法判断套餐类型，先按老套餐占位，避免布局跳动。
+                // 上方固定为本周/5小时双列，卡片自带 .frame(maxWidth: .infinity) 均分宽度：
+                // 新会员体系无 7 天窗口时本周卡片不渲染（首次拉取前 quota == nil 先按老套餐占位）。
                 HStack(spacing: 12) {
                     if quota == nil || quota?.weekly != nil {
                         UsageCard(
@@ -3536,18 +3535,18 @@ private struct SingleAccountQuotaCards: View {
                         color: .orange,
                         isLoading: isLoadingState
                     )
+                }
 
-                    // 月限额（usages.limit_month_total），后端未返回时不占位
-                    if let monthly = quota?.monthly {
-                        UsageCard(
-                            title: languageManager.tr("本月用量"),
-                            subtitle: nil,
-                            percentage: monthly.percentage,
-                            reset: monthly.timeUntilReset,
-                            color: .green,
-                            isLoading: isLoadingState
-                        )
-                    }
+                // 月额度单独一行通栏卡片放在下方，避免与周/5小时挤成三列导致文字截断
+                if let monthly = quota?.monthly {
+                    UsageCard(
+                        title: languageManager.tr("本月用量"),
+                        subtitle: nil,
+                        percentage: monthly.percentage,
+                        reset: monthly.timeUntilReset,
+                        color: .green,
+                        isLoading: isLoadingState
+                    )
                 }
 
                 // 加油包按官方后台开通状态自动显示：已开通才展示，未开通不占位
