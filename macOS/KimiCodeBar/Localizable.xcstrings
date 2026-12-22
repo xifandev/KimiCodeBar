@@ -300,23 +300,58 @@
     },
     "设为 DSH CLI": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Use for DSH CLI" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use for DSH CLI"
+          }
+        }
+      }
     },
     "DSH CLI 已选": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "DSH CLI selected" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DSH CLI selected"
+          }
+        }
+      }
     },
     "取消 DSH CLI 选择": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Deselect for DSH CLI" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deselect for DSH CLI"
+          }
+        }
+      }
     },
     "所有 DSH WorkBuddy 会话从下次请求起使用此账号的积分，已有对话会携带历史。不影响桌面端。": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "All DSH WorkBuddy chats use this account’s credits from the next request. Existing chats include their history. The desktop app is unaffected." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All DSH WorkBuddy chats use this account’s credits from the next request. Existing chats include their history. The desktop app is unaffected."
+          }
+        }
+      }
     },
     "桌面端": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Desktop" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop"
+          }
+        }
+      }
     },
     "G": {},
     "Gemini 5小时": {
@@ -4193,15 +4228,36 @@
     },
     "账号凭据已变更，请稍后重试": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Account credentials could not be saved safely. Please try again later." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account credentials could not be saved safely. Please try again later."
+          }
+        }
+      }
     },
     "账号凭证缺失": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Account credentials are missing." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account credentials are missing."
+          }
+        }
+      }
     },
     "无法确认当前会话已保存，未覆盖 WorkBuddy 登录信息": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Could not confirm that the current session was saved. WorkBuddy sign-in information was left unchanged." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm that the current session was saved. WorkBuddy sign-in information was left unchanged."
+          }
+        }
+      }
     },
     "切换账号失败：无法写入 WorkBuddy 登录信息": {
       "extractionState": "manual",
@@ -4562,6 +4618,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign in to the target account in AStudio first, then read the local sign-in state. Credits are queried and the daily sign-in reward is claimed automatically afterwards."
+          }
+        }
+      }
+    },
+    "单账号显示预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Single-Account Preview"
+          }
+        }
+      }
+    },
+    "多账号时列表固定使用极简卡片；此处仅临时预览原版单账号大卡片，不会修改或删除任何账号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-account lists always use compact cards. This only previews the classic single-account cards and never modifies or removes any account."
+          }
+        }
+      }
+    },
+    "预览账号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Account"
+          }
+        }
+      }
+    },
+    "暂无 Kimi 账号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Kimi Accounts"
           }
         }
       }
