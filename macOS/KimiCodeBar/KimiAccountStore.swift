@@ -523,6 +523,14 @@ final class KimiAccountStore {
         }
     }
 
+    func setProviderAccountsVisible(provider: AccountProvider, isVisible: Bool) {
+        mutate { format in
+            for index in format.accounts.indices where format.accounts[index].provider == provider {
+                format.accounts[index].isVisible = isVisible
+            }
+        }
+    }
+
     func setPrimaryAccount(_ id: UUID?) {
         mutate { $0.primaryAccountID = id }
     }

@@ -33,6 +33,7 @@ struct AccountsSettingsView: View {
     // 分组折叠状态：多账号服务商默认折叠，点卡头展开（仅会话内记忆，不落盘）
     @State private var expandedProviders: Set<AccountProvider> = []
     @State private var hoveredProviderHeader: AccountProvider?
+    @State private var hoveredVisibilityProvider: AccountProvider?
 
     /// 按服务商分组（保持账号原始顺序），多账号的组渲染成折叠卡，单账号平铺
     private var providerSections: [(provider: AccountProvider, accounts: [KimiAccount])] {
@@ -97,16 +98,18 @@ struct AccountsSettingsView: View {
         )
     }
 
-    /// 折叠组卡头：服务商 logo + 名称 + 账号数（异常数）+ 展开箭头
+    /// 折叠组卡头：服务商 logo + 名称 + 账号数（异常数）+ 全部显示/隐藏快捷按钮 + 展开箭头
     private func providerGroupHeader(_ section: (provider: AccountProvider, accounts: [KimiAccount])) -> some View {
         let isExpanded = expandedProviders.contains(section.provider)
         let isHovered = hoveredProviderHeader == section.provider
+        let isHoveredVisibility = hoveredVisibilityProvider == section.provider
+        let allHidden = section.accounts.allSatisfy { !$0.isVisible }
         let unauthorizedCount = section.accounts.filter {
             if case .unauthorized = accountState(for: $0) { return true }
             return false
         }.count
 
-        return Button {
+        let toggleExpand: () -> Void = {
             withAnimation(.easeInOut(duration: 0.2)) {
                 if isExpanded {
                     expandedProviders.remove(section.provider)
@@ -114,42 +117,69 @@ struct AccountsSettingsView: View {
                     expandedProviders.insert(section.provider)
                 }
             }
-        } label: {
-            HStack(spacing: 10) {
-                Image(section.provider.logoImageName)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 20, height: 20)
+        }
 
-                Text(section.provider.displayName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.kimiTextPrimary)
+        return HStack(spacing: 10) {
+            Button(action: toggleExpand) {
+                HStack(spacing: 10) {
+                    Image(section.provider.logoImageName)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 20, height: 20)
 
-                LText("%d 个账号", section.accounts.count)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.kimiTextTertiary)
+                    Text(section.provider.displayName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.kimiTextPrimary)
 
-                if unauthorizedCount > 0 {
-                    LText("%d 个异常", unauthorizedCount)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.red)
+                    LText("%d 个账号", section.accounts.count)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.kimiTextTertiary)
+
+                    if unauthorizedCount > 0 {
+                        LText("%d 个异常", unauthorizedCount)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.red)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .cursor(.pointingHand)
 
-                Spacer(minLength: 8)
+            Button {
+                model.setProviderAccountsVisible(provider: section.provider, isVisible: allHidden)
+            } label: {
+                LText(allHidden ? "全部显示" : "全部隐藏")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isHoveredVisibility ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.kimiTextPrimary.opacity(isHoveredVisibility ? 0.14 : 0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+            }
+            .buttonStyle(.plain)
+            .cursor(.pointingHand)
+            .help(languageManager.tr("一键切换该服务商全部账号在主面板的显示状态"))
+            .onHover { hovering in
+                hoveredVisibilityProvider = hovering ? section.provider : nil
+            }
 
+            Button(action: toggleExpand) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isExpanded ? Color.kimiBlue : Color.kimiTextTertiary)
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    .frame(width: 20, height: 24)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .cursor(.pointingHand)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(Color.kimiTextPrimary.opacity((isHovered || isExpanded) ? 0.05 : 0))
-        .cursor(.pointingHand)
         .onHover { hovering in
             hoveredProviderHeader = hovering ? section.provider : nil
         }

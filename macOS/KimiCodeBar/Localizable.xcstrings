@@ -4091,6 +4091,39 @@
           }
         }
       }
+    },
+    "全部隐藏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide All"
+          }
+        }
+      }
+    },
+    "全部显示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All"
+          }
+        }
+      }
+    },
+    "一键切换该服务商全部账号在主面板的显示状态": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle panel visibility for all accounts of this provider"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

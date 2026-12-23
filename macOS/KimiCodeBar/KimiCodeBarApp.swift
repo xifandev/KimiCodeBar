@@ -5995,6 +5995,12 @@ final class KimiCodeBarModel: ObservableObject {
         accounts = KimiAccountStore.shared.snapshot.accounts
     }
 
+    /// 一键设置某个服务商全部账号在主面板的显示状态（单次落盘）
+    func setProviderAccountsVisible(provider: AccountProvider, isVisible: Bool) {
+        KimiAccountStore.shared.setProviderAccountsVisible(provider: provider, isVisible: isVisible)
+        accounts = KimiAccountStore.shared.snapshot.accounts
+    }
+
     /// 重命名账号别名；传 nil 或空白字符串表示清除别名（回退显示「账号 N」）
     func renameAccount(_ id: UUID, alias: String?) {
         let trimmed = alias?.trimmingCharacters(in: .whitespacesAndNewlines)
