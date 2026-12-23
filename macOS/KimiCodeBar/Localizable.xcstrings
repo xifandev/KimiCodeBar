@@ -2244,17 +2244,6 @@
         }
       }
     },
-    "本周用量": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weekly Usage"
-          }
-        }
-      }
-    },
     "本月消费": {
       "extractionState": "stale",
       "localizations": {
@@ -2262,17 +2251,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Spent This Month"
-          }
-        }
-      }
-    },
-    "本月用量": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Monthly Usage"
           }
         }
       }
@@ -4121,6 +4099,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hide this account from the main panel"
+          }
+        }
+      }
+    },
+    "每月用量": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly Usage"
+          }
+        }
+      }
+    },
+    "暂无可用重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reset cards available"
+          }
+        }
+      }
+    },
+    "最早 %1$@ 到期": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earliest expiry: %1$@"
+          }
+        }
+      }
+    },
+    "%1$d 张可用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d available"
           }
         }
       }

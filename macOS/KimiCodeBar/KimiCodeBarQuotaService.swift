@@ -45,6 +45,8 @@ struct KimiQuota: Equatable {
     let boosterWallet: BoosterWallet?
     /// 可用重置卡数量（来自独立的 /quota-reset-cards 接口，拉取失败时为 0）
     var resetCardCount: Int = 0
+    /// 可用重置卡中最早的到期时间（无可用卡或接口未返回有效时间时为 nil）
+    var resetCardNextExpiry: Date? = nil
     /// 账号唯一标识（user 对象中的 id/phone/email，取第一个非空值；都没有则为 nil）。
     /// 仅用于多账号添加时的尽力去重，界面不展示。
     let userIdentifier: String?
@@ -133,16 +135,18 @@ final class KimiCodeBarQuotaService {
             guard var quota = parse(data) else {
                 return .failure(.invalidResponse)
             }
-            quota.resetCardCount = await fetchAvailableResetCardCount(token: token)
+            let cards = await fetchAvailableResetCards(token: token)
+            quota.resetCardCount = cards.count
+            quota.resetCardNextExpiry = cards.nextExpiry
             return .success(quota)
         } catch {
             return .failure(.networkError(error.localizedDescription))
         }
     }
 
-    private func fetchAvailableResetCardCount(token: String) async -> Int {
+    private func fetchAvailableResetCards(token: String) async -> (count: Int, nextExpiry: Date?) {
         guard let url = URL(string: "https://api.kimi.com/coding/v1/quota-reset-cards?page_size=100") else {
-            return 0
+            return (0, nil)
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -150,10 +154,11 @@ final class KimiCodeBarQuotaService {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let available = json["available_cards"] as? [Any] else {
-            return 0
+              let available = json["available_cards"] as? [[String: Any]] else {
+            return (0, nil)
         }
-        return available.count
+        let expiries = available.compactMap { ($0["expired_at"] as? String).flatMap { parseDate($0) } }
+        return (available.count, expiries.min())
     }
 
     func fetchDisplayText(token: String) async -> String {

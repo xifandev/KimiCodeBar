@@ -3346,8 +3346,8 @@ private struct CodexQuotaCard: View {
 
 // MARK: - 单账号完整卡片组
 
-/// 单账号：上方本周/5小时用量双列大卡片，月额度紧凑通栏卡片置于下方，再往下为加油包卡片。
-/// 本周仅老套餐返回（新会员体系无 7 天窗口）、月额度仅后端返回时展示。
+/// 单账号：上方 5小时用量（左）与 每月用量（右）双列大卡片，下方一张通栏重置卡卡片，
+/// 再往下按开通状态展示加油包卡片。
 private struct SingleAccountQuotaCards: View {
     let account: KimiAccount
 
@@ -3374,20 +3374,7 @@ private struct SingleAccountQuotaCards: View {
             AccountUnauthorizedHint()
         } else {
             VStack(spacing: 8) {
-                // 上方固定为本周/5小时双列，卡片自带 .frame(maxWidth: .infinity) 均分宽度：
-                // 新会员体系无 7 天窗口时本周卡片不渲染（首次拉取前 quota == nil 先按老套餐占位）。
                 HStack(spacing: 12) {
-                    if quota == nil || quota?.weekly != nil {
-                        UsageCard(
-                            title: languageManager.tr("本周用量"),
-                            subtitle: nil,
-                            percentage: quota?.weekly?.percentage ?? 0,
-                            reset: quota?.weekly?.timeUntilReset ?? "--",
-                            color: .kimiBlue,
-                            isLoading: isLoadingState
-                        )
-                    }
-
                     UsageCard(
                         title: languageManager.tr("5小时用量"),
                         subtitle: nil,
@@ -3396,18 +3383,22 @@ private struct SingleAccountQuotaCards: View {
                         color: .orange,
                         isLoading: isLoadingState
                     )
-                }
 
-                // 月额度单独一行紧凑通栏卡片放在下方，避免与周/5小时挤成三列导致文字截断
-                if let monthly = quota?.monthly {
-                    CompactMonthlyUsageCard(
-                        title: languageManager.tr("本月用量"),
-                        percentage: monthly.percentage,
-                        reset: monthly.timeUntilReset,
+                    UsageCard(
+                        title: languageManager.tr("每月用量"),
+                        subtitle: nil,
+                        percentage: quota?.monthly?.percentage ?? 0,
+                        reset: quota?.monthly?.timeUntilReset ?? "--",
                         color: .green,
                         isLoading: isLoadingState
                     )
                 }
+
+                ResetCardSummaryCard(
+                    count: quota?.resetCardCount ?? 0,
+                    nextExpiry: quota?.resetCardNextExpiry,
+                    isLoading: isLoadingState
+                )
 
                 // 加油包按官方后台开通状态自动显示：已开通才展示，未开通不占位
                 if quota?.boosterWallet?.isEnabled == true {
@@ -3421,51 +3412,51 @@ private struct SingleAccountQuotaCards: View {
     }
 }
 
-/// 单账号底部月额度的紧凑通栏卡片：一行标题 + 百分比 + 重置时间，下方一条细进度条，压低卡片高度。
-private struct CompactMonthlyUsageCard: View {
-    let title: String
-    let percentage: Int
-    let reset: String
-    let color: Color
+/// 单账号通栏重置卡卡片：左侧标题 + 可用张数，右侧最近到期提示（无卡时显示暂无可用），
+/// 视觉规格与单账号大卡片同属一套卡片语言。
+private struct ResetCardSummaryCard: View {
+    let count: Int
+    let nextExpiry: Date?
     let isLoading: Bool
 
+    @StateObject private var languageManager = LanguageManager.shared
+
+    private var statusText: String {
+        if count == 0 {
+            return languageManager.tr("暂无可用重置卡")
+        }
+        if let nextExpiry {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "MM-dd"
+            return languageManager.tr("最早 %1$@ 到期", arguments: [formatter.string(from: nextExpiry)])
+        }
+        return languageManager.tr("%1$d 张可用", arguments: [count])
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            LText("重置卡")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.kimiTextPrimary)
+
+            if isLoading {
+                LoadingRing()
+                    .frame(width: 12, height: 12)
+            } else {
+                Text("\(count)")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.kimiTextPrimary)
+            }
 
-                if isLoading {
-                    LoadingRing()
-                        .frame(width: 12, height: 12)
-                } else {
-                    Text("\(percentage)%")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.kimiTextPrimary)
-                }
+            Spacer(minLength: 4)
 
-                Spacer(minLength: 4)
-
-                Text(reset)
+            if !isLoading {
+                Text(statusText)
                     .font(.system(size: 11))
                     .foregroundStyle(.kimiTextSecondary)
                     .lineLimit(1)
             }
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .frame(height: 4)
-                        .foregroundStyle(Color.kimiTextPrimary.opacity(0.10))
-
-                    Capsule()
-                        .frame(width: proxy.size.width * CGFloat(min(max(percentage, 0), 100)) / 100, height: 4)
-                        .foregroundStyle(color)
-                }
-            }
-            .frame(height: 4)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
