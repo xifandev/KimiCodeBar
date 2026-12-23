@@ -1119,7 +1119,7 @@ private struct AccountRow: View {
     let onEditKey: () -> Void
 
     @StateObject private var languageManager = LanguageManager.shared
-    @State private var isHoveredToggle = false
+    @State private var isHoveredVisibilityIcon = false
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
     /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
@@ -1227,28 +1227,25 @@ private struct AccountRow: View {
 
             Spacer(minLength: 8)
 
-            // 右侧：显示开关 + 全部操作按钮
+            // 右侧：面板显隐图标 + 全部操作按钮
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(languageManager.tr("显示"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(isHoveredToggle ? Color.kimiTextPrimary : Color.kimiTextSecondary)
-
-                    Toggle("", isOn: Binding(
-                        get: { isVisible },
-                        set: { onToggleVisible($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .cursor(.pointingHand)
-                    .help(languageManager.tr("在主面板中显示该账号卡片"))
+                Button {
+                    onToggleVisible(!isVisible)
+                } label: {
+                    Image(systemName: isVisible ? "eye" : "eye.slash")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            isHoveredVisibilityIcon ? Color.kimiTextPrimary : (isVisible ? Color.kimiTextSecondary : Color.kimiTextTertiary)
+                        )
+                        .frame(width: 26, height: 26)
+                        .background(Color.kimiTextPrimary.opacity(isHoveredVisibilityIcon ? 0.12 : 0))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(Color.kimiTextPrimary.opacity(isHoveredToggle ? 0.08 : 0))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .onHover { isHoveredToggle = $0 }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .help(languageManager.tr(isVisible ? "隐藏该账号在主面板的卡片" : "在主面板中显示该账号卡片"))
+                .onHover { isHoveredVisibilityIcon = $0 }
 
                 AccountActionButton(
                     title: languageManager.tr("重命名"),

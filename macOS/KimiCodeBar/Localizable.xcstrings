@@ -4048,17 +4048,6 @@
         }
       }
     },
-    "显示": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show"
-          }
-        }
-      }
-    },
     "已隐藏": {
       "extractionState": "manual",
       "localizations": {
@@ -4121,6 +4110,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Toggle panel visibility for all accounts of this provider"
+          }
+        }
+      }
+    },
+    "隐藏该账号在主面板的卡片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide this account from the main panel"
           }
         }
       }
