@@ -1541,17 +1541,6 @@
         }
       }
     },
-    "在 Finder 中显示": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reveal in Finder"
-          }
-        }
-      }
-    },
     "在菜单栏面板中显示该账号的加油包余额": {
       "extractionState": "stale",
       "localizations": {
@@ -2047,28 +2036,6 @@
         }
       }
     },
-    "技能包通常位于 ~/.kimi-code/skills/": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skill packages are usually located in ~/.kimi-code/skills/"
-          }
-        }
-      }
-    },
-    "技能管理": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skills"
-          }
-        }
-      }
-    },
     "授权中…": {
       "extractionState": "stale",
       "localizations": {
@@ -2421,17 +2388,6 @@
         }
       }
     },
-    "暂无已安装技能": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Skills Installed"
-          }
-        }
-      }
-    },
     "暂无更新记录。": {
       "extractionState": "stale",
       "localizations": {
@@ -2770,28 +2726,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stars, issues, and contributions are welcome—help make it better."
-          }
-        }
-      }
-    },
-    "正在加载内容…": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading content…"
-          }
-        }
-      }
-    },
-    "正在加载技能…": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading skills…"
           }
         }
       }
@@ -3738,17 +3672,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign Out"
-          }
-        }
-      }
-    },
-    "选择上方技能以预览内容": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select a skill above to preview its content"
           }
         }
       }
