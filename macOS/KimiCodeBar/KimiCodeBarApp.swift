@@ -3412,8 +3412,8 @@ private struct SingleAccountQuotaCards: View {
     }
 }
 
-/// 单账号通栏重置卡卡片：左侧标题 + 可用张数，右侧最近到期提示（无卡时显示暂无可用），
-/// 视觉规格与单账号大卡片同属一套卡片语言。
+/// 单账号通栏重置卡卡片：左侧票券图标徽章 + 标题与可用张数上下排列，右侧仅在有可用卡时显示到期胶囊；
+/// 叠一层极淡的品牌蓝渐变与细描边，与上方双大卡片同属一套卡片语言。
 private struct ResetCardSummaryCard: View {
     let count: Int
     let nextExpiry: Date?
@@ -3421,48 +3421,84 @@ private struct ResetCardSummaryCard: View {
 
     @StateObject private var languageManager = LanguageManager.shared
 
-    private var statusText: String {
-        if count == 0 {
-            return languageManager.tr("暂无可用重置卡")
-        }
+    private var expiryPillText: String? {
+        guard count > 0 else { return nil }
         if let nextExpiry {
             let formatter = DateFormatter()
             formatter.dateFormat = "MM-dd"
-            return languageManager.tr("最早 %1$@ 到期", arguments: [formatter.string(from: nextExpiry)])
+            return languageManager.tr("%1$@ 到期", arguments: [formatter.string(from: nextExpiry)])
         }
-        return languageManager.tr("%1$d 张可用", arguments: [count])
+        return languageManager.tr("可使用")
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            LText("重置卡")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.kimiTextPrimary)
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.kimiBlue.opacity(0.22), Color.kimiBlue.opacity(0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "giftcard.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.kimiBlue)
+            }
+            .frame(width: 32, height: 32)
 
-            if isLoading {
-                LoadingRing()
-                    .frame(width: 12, height: 12)
-            } else {
-                Text("\(count)")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.kimiTextPrimary)
+            VStack(alignment: .leading, spacing: 2) {
+                LText("重置卡")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.kimiTextSecondary)
+
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if isLoading {
+                        LoadingRing()
+                            .frame(width: 12, height: 12)
+                    } else {
+                        Text("\(count)")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.kimiTextPrimary)
+                        LText("张")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.kimiTextTertiary)
+                    }
+                }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
 
-            if !isLoading {
-                Text(statusText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.kimiTextSecondary)
-                    .lineLimit(1)
+            if !isLoading, let expiryPillText {
+                Text(expiryPillText)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.kimiBlue)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.kimiBlue.opacity(0.12))
+                    .clipShape(Capsule())
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
-        .background(Color.kimiCardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .background(
+            ZStack {
+                Color.kimiCardBackground
+                LinearGradient(
+                    colors: [Color.kimiBlue.opacity(count > 0 ? 0.08 : 0.03), Color.clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.kimiBlue.opacity(count > 0 ? 0.18 : 0.07), lineWidth: 1)
+        )
     }
 }
 

@@ -4114,35 +4114,35 @@
         }
       }
     },
-    "暂无可用重置卡": {
+    "张": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No reset cards available"
+            "value": "cards"
           }
         }
       }
     },
-    "最早 %1$@ 到期": {
+    "%1$@ 到期": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Earliest expiry: %1$@"
+            "value": "Expires %1$@"
           }
         }
       }
     },
-    "%1$d 张可用": {
+    "可使用": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$d available"
+            "value": "Available"
           }
         }
       }
