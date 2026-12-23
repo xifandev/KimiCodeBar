@@ -279,7 +279,7 @@ final class KimiLocalUsageService: ObservableObject {
         }
 
         // 清理已不存在的文件记录，防止 state 无限膨胀
-        for removedKey in state.offsets.keys where !seenRelPaths.contains(removedKey) {
+        for removedKey in Array(state.offsets.keys) where !seenRelPaths.contains(removedKey) {
             state.offsets.removeValue(forKey: removedKey)
         }
 

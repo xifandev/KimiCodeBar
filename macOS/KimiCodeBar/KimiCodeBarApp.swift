@@ -5265,10 +5265,12 @@ struct BasicSettingsView: View {
     }
 
     private func commitIntervals() {
-        let quota = Int(quotaIntervalText) ?? 3
-        model.quotaRefreshInterval = Double(max(1, quota))
+        let quota = Double(max(1, Int(quotaIntervalText) ?? 3))
+        if quota != model.quotaRefreshInterval {
+            model.quotaRefreshInterval = quota
+            model.startQuotaTimer()
+        }
         quotaIntervalText = intervalText(from: model.quotaRefreshInterval)
-        model.startQuotaTimer()
     }
 }
 
@@ -5983,7 +5985,7 @@ final class KimiCodeBarModel: ObservableObject {
     func refresh(showsLoading: Bool = true) {
         KimiLocalUsageService.shared.refreshIfNeeded()
         refreshAllAccounts(showsLoading: showsLoading)
-        refreshWorkBuddyAccounts()
+        refreshWorkBuddyAccounts(showsLoading: showsLoading)
         // 「当前账号」探测要解密客户端本地登录态（触发钥匙串授权弹窗），
         // 只在用户已托管该服务商账号时才做——否则装了 Qoder 但没添加的
         // 用户一打开面板就会被索要 Mac 密码。
@@ -6133,7 +6135,7 @@ final class KimiCodeBarModel: ObservableObject {
         accountCheckinDates = accountCheckinDates.filter { validIDs.contains($0.key) }
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
         accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
-        for key in accountFetchTasks.keys where !validIDs.contains(key) {
+        for key in Array(accountFetchTasks.keys) where !validIDs.contains(key) {
             accountFetchTasks[key]?.cancel()
             accountFetchTasks.removeValue(forKey: key)
             accountFetchRunTokens.removeValue(forKey: key)
@@ -6166,7 +6168,9 @@ final class KimiCodeBarModel: ObservableObject {
             let runToken = UUID()
             accountFetchRunTokens[account.id] = runToken
             accountFetchStartTimes[account.id] = Date()
-            accountStates[account.id] = .loading
+            if showsLoading || accountQuotas[account.id] == nil {
+                accountStates[account.id] = .loading
+            }
             if showsLoading {
                 manualRefreshAccountIDs.insert(account.id)
                 isLoading = true
@@ -6270,7 +6274,14 @@ final class KimiCodeBarModel: ObservableObject {
         if let result {
             switch result {
             case .kimi(let quota):
-                accountQuotas[id] = quota
+                var merged = quota
+                if merged.resetCardFetchFailed, let cached = accountQuotas[id] {
+                    merged.resetCards = cached.resetCards
+                    merged.resetCardCount = cached.resetCardCount
+                    merged.resetCardNextExpiry = cached.resetCardNextExpiry
+                    merged.resetCardFetchFailed = false
+                }
+                accountQuotas[id] = merged
             case .deepseek(let balance):
                 accountBalances[id] = balance
             case .workbuddy(let credits):
@@ -6837,7 +6848,7 @@ final class KimiCodeBarModel: ObservableObject {
     }
 
 
-    func refreshWorkBuddyAccounts() {
+    func refreshWorkBuddyAccounts(showsLoading: Bool = false) {
         isWorkBuddyRunning = WorkBuddyService.shared.isWorkBuddyRunning()
         workBuddyActiveUID = WorkBuddyService.shared.currentActiveUID()
         WorkBuddyService.shared.syncDisplayNameToCurrentAccount()
@@ -6850,7 +6861,11 @@ final class KimiCodeBarModel: ObservableObject {
         Task {
             var succeededIDs = Set<UUID>()
             for account in wbAccounts {
-                await MainActor.run { accountStates[account.id] = .loading }
+                await MainActor.run {
+                    if showsLoading || self.accountWorkBuddyCredits[account.id] == nil {
+                        accountStates[account.id] = .loading
+                    }
+                }
 
                 let refreshed = KimiAccountStore.shared.freshAccount(id: account.id) ?? account
                 let outcome = await WorkBuddyService.shared.fetchCredits(account: refreshed)

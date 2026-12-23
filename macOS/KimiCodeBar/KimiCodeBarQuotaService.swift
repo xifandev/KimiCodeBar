@@ -90,6 +90,8 @@ struct KimiQuota: Equatable {
     var resetCardNextExpiry: Date? = nil
     /// 当前可用重置卡完整列表（供「使用」按钮核销选择）
     var resetCards: [ResetCardItem] = []
+    /// 本次重置卡接口是否拉取失败（失败时由上层保留旧缓存数量，避免抖动清零）
+    var resetCardFetchFailed: Bool = false
     /// 账号唯一标识（user 对象中的 id/phone/email，取第一个非空值；都没有则为 nil）。
     /// 仅用于多账号添加时的尽力去重，界面不展示。
     let userIdentifier: String?
@@ -165,6 +167,8 @@ final class KimiCodeBarQuotaService {
         request.timeoutInterval = 30
 
         do {
+            // 与 /usages 并发拉取，避免重置卡接口缓慢时串行拖慢额度卡片展示
+            async let cardsResult = fetchAvailableResetCards(token: token)
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return .failure(.invalidResponse)
@@ -178,19 +182,22 @@ final class KimiCodeBarQuotaService {
             guard var quota = parse(data) else {
                 return .failure(.invalidResponse)
             }
-            let cards = await fetchAvailableResetCards(token: token)
-            quota.resetCards = cards
-            quota.resetCardCount = cards.count
-            quota.resetCardNextExpiry = cards.compactMap(\.expiredAt).min()
+            if let cards = await cardsResult {
+                quota.resetCards = cards
+                quota.resetCardCount = cards.count
+                quota.resetCardNextExpiry = cards.compactMap(\.expiredAt).min()
+            } else {
+                quota.resetCardFetchFailed = true
+            }
             return .success(quota)
         } catch {
             return .failure(.networkError(error.localizedDescription))
         }
     }
 
-    private func fetchAvailableResetCards(token: String) async -> [ResetCardItem] {
+    private func fetchAvailableResetCards(token: String) async -> [ResetCardItem]? {
         guard let url = URL(string: "https://api.kimi.com/coding/v1/quota-reset-cards?page_size=100") else {
-            return []
+            return nil
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -199,7 +206,7 @@ final class KimiCodeBarQuotaService {
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let available = json["available_cards"] as? [[String: Any]] else {
-            return []
+            return nil
         }
         return available.compactMap { Self.parseResetCard($0, parseDate: parseDate) }
     }
