@@ -1276,7 +1276,7 @@
       }
     },
     "取消": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1496,7 +1496,7 @@
       }
     },
     "好": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4154,6 +4154,259 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quota Reset Card"
+          }
+        }
+      }
+    },
+    "使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use"
+          }
+        }
+      }
+    },
+    "完成": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "暂无可用重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reset cards available"
+          }
+        }
+      }
+    },
+    "仅 OAuth 授权账号支持使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only OAuth accounts support this action"
+          }
+        }
+      }
+    },
+    "选择要使用的重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a Reset Card"
+          }
+        }
+      }
+    },
+    "正在检查重置卡使用资格…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking reset card eligibility…"
+          }
+        }
+      }
+    },
+    "使用%1$@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use %1$@"
+          }
+        }
+      }
+    },
+    "确认使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Use"
+          }
+        }
+      }
+    },
+    "恢复相当于套餐月额度 %1$@ 的可用额度，最多恢复至满额": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore quota equal to %1$@ of the monthly plan limit (up to full)"
+          }
+        }
+      }
+    },
+    "按卡面比例恢复套餐月额度的可用额度，最多恢复至满额": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore the card's specified portion of your monthly plan quota (up to full)"
+          }
+        }
+      }
+    },
+    "Code 的 5 小时用量清零；旧版套餐的每周用量同时清零": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resets Kimi Code 5-hour usage to zero (and weekly usage on legacy plans)"
+          }
+        }
+      }
+    },
+    "各项额度的原自动恢复时间不变": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original automatic reset times remain unchanged"
+          }
+        }
+      }
+    },
+    "当前额度未消耗，无需使用重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota has not been used yet; no need to use a reset card"
+          }
+        }
+      }
+    },
+    "我知道了": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got it"
+          }
+        }
+      }
+    },
+    "当前套餐暂不支持使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your current plan does not support this"
+          }
+        }
+      }
+    },
+    "重置卡已过期": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This reset card has expired"
+          }
+        }
+      }
+    },
+    "重置卡已使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This reset card has already been used"
+          }
+        }
+      }
+    },
+    "重置卡正在处理中，请稍后再试": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This reset card is being processed; please try again later"
+          }
+        }
+      }
+    },
+    "当前暂时无法使用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Currently unavailable"
+          }
+        }
+      }
+    },
+    "重置失败，请稍后再试": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset failed; please try again later"
+          }
+        }
+      }
+    },
+    "重置成功，额度已恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset successful — your quota has been restored"
+          }
+        }
+      }
+    },
+    "额度已自然恢复，未消耗重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota recovered naturally — no reset card was used"
+          }
+        }
+      }
+    },
+    "登录状态已失效，请重新登录后再试": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in has expired; please log in again"
           }
         }
       }

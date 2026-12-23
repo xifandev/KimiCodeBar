@@ -3395,8 +3395,7 @@ private struct SingleAccountQuotaCards: View {
                 }
 
                 ResetCardSummaryCard(
-                    count: quota?.resetCardCount ?? 0,
-                    nextExpiry: quota?.resetCardNextExpiry,
+                    account: account,
                     isLoading: isLoadingState
                 )
 
@@ -3412,14 +3411,37 @@ private struct SingleAccountQuotaCards: View {
     }
 }
 
-/// 单账号通栏重置卡卡片：左侧票券图标徽章 + 标题与可用张数上下排列，右侧仅在有可用卡时显示到期胶囊；
-/// 叠一层极淡的品牌蓝渐变与细描边，与上方双大卡片同属一套卡片语言。
+/// 单账号通栏重置卡卡片：左侧礼物图标徽章 + 标题与可用张数横排，右侧到期提示与「使用」按钮；
+/// 「使用」流程严格对齐官方客户端：eligibility 资格检查 → 官方三条规则二次确认 → POST 核销 → 刷新面板额度。
 private struct ResetCardSummaryCard: View {
-    let count: Int
-    let nextExpiry: Date?
+    let account: KimiAccount
     let isLoading: Bool
 
+    @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
+    @State private var isHoveredUseButton = false
+    @State private var showUsePopover = false
+
+    private var quota: KimiQuota? {
+        model.accountQuotas[account.id]
+    }
+
+    private var count: Int {
+        quota?.resetCardCount ?? 0
+    }
+
+    private var nextExpiry: Date? {
+        quota?.resetCardNextExpiry
+    }
+
+    private var isOAuth: Bool {
+        if case .oauth = account.credential { return true }
+        return false
+    }
+
+    private var canUse: Bool {
+        count > 0 && isOAuth
+    }
 
     private var expiryPillText: String? {
         guard count > 0 else { return nil }
@@ -3432,7 +3454,7 @@ private struct ResetCardSummaryCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(
@@ -3448,37 +3470,62 @@ private struct ResetCardSummaryCard: View {
             }
             .frame(width: 32, height: 32)
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                LText("额度重置卡")
-                    .font(.system(size: 12, weight: .medium))
+            LText("额度重置卡")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.kimiTextPrimary)
+                .lineLimit(1)
+
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(count)")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.kimiTextPrimary)
-
-                if isLoading {
-                    LoadingRing()
-                        .frame(width: 12, height: 12)
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("\(count)")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.kimiTextPrimary)
-                        LText("张")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.kimiTextTertiary)
-                    }
-                }
+                LText("张")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextTertiary)
             }
+            .fixedSize()
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
-            if !isLoading, let expiryPillText {
+            if let expiryPillText {
                 Text(expiryPillText)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Color.kimiBlue)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
                     .background(Color.kimiBlue.opacity(0.12))
                     .clipShape(Capsule())
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            Button {
+                guard canUse else { return }
+                showUsePopover = true
+            } label: {
+                LText("使用")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(canUse ? Color.white : Color.kimiTextTertiary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        canUse
+                            ? Color.kimiBlue.opacity(isHoveredUseButton ? 0.85 : 1.0)
+                            : Color.kimiTextPrimary.opacity(0.08)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .cursor(canUse ? .pointingHand : .arrow)
+            .help(canUse ? "" : (count == 0 ? languageManager.tr("暂无可用重置卡") : languageManager.tr("仅 OAuth 授权账号支持使用")))
+            .onHover { isHoveredUseButton = canUse ? $0 : false }
+            .disabled(!canUse)
+            .popover(isPresented: $showUsePopover, arrowEdge: .top) {
+                ResetCardUsePopoverView(account: account) {
+                    showUsePopover = false
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -3499,6 +3546,371 @@ private struct ResetCardSummaryCard: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.kimiBlue.opacity(count > 0 ? 0.18 : 0.07), lineWidth: 1)
         )
+    }
+}
+
+/// 重置卡使用弹层：复刻官方 eligibility 检查与三条规则二次确认，未确认前绝不发起核销请求。
+private struct ResetCardUsePopoverView: View {
+    let account: KimiAccount
+    let onClose: () -> Void
+
+    @StateObject private var model = KimiCodeBarModel.shared
+    @StateObject private var languageManager = LanguageManager.shared
+
+    @State private var selectedCard: ResetCardItem?
+    @State private var isChecking = false
+    @State private var eligibility: ResetCardEligibility?
+    @State private var infoMessage: String?
+    @State private var isSubmitting = false
+    @State private var submitErrorMessage: String?
+    @State private var useResult: ResetCardUseResult?
+    @State private var hoveredRowID: String?
+
+    private let service = KimiCodeBarQuotaService()
+
+    private var cards: [ResetCardItem] {
+        model.accountQuotas[account.id]?.resetCards ?? []
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let useResult {
+                resultContent(useResult)
+            } else if isChecking {
+                checkingContent
+            } else if let selectedCard {
+                selectedCardContent(selectedCard)
+            } else {
+                chooseCardContent
+            }
+        }
+        .padding(14)
+        .frame(width: 288)
+        .background(Color.kimiPanelBackground)
+        .onAppear {
+            if cards.count == 1, let only = cards.first {
+                startCheck(only)
+            } else if cards.isEmpty {
+                infoMessage = languageManager.tr("暂无可用重置卡")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chooseCardContent: some View {
+        if let infoMessage {
+            messageBlock(text: infoMessage)
+            HStack {
+                Spacer()
+                ResetCardDialogButton(title: languageManager.tr("好"), style: .secondary, action: onClose)
+            }
+        } else {
+            LText("选择要使用的重置卡")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.kimiTextPrimary)
+
+            VStack(spacing: 6) {
+                ForEach(cards) { card in
+                    let isHovered = hoveredRowID == card.id
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(card.displayName)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.kimiTextPrimary)
+                                .lineLimit(1)
+                            if let expiry = card.expiredAt {
+                                Text(languageManager.tr("%1$@ 到期", arguments: [expiryLabel(expiry)]))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.kimiTextTertiary)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        Text(languageManager.tr("使用"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.kimiBlue)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.kimiTextPrimary.opacity(isHovered ? 0.08 : 0.04))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+                    .onHover { hovering in hoveredRowID = hovering ? card.id : nil }
+                    .onTapGesture { startCheck(card) }
+                    .cursor(.pointingHand)
+                }
+            }
+
+            HStack {
+                Spacer()
+                ResetCardDialogButton(title: languageManager.tr("取消"), style: .secondary, action: onClose)
+            }
+        }
+    }
+
+    private var checkingContent: some View {
+        HStack(spacing: 8) {
+            LoadingRing()
+                .frame(width: 14, height: 14)
+            LText("正在检查重置卡使用资格…")
+                .font(.system(size: 12))
+                .foregroundStyle(.kimiTextSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private func selectedCardContent(_ card: ResetCardItem) -> some View {
+        if let eligibility, eligibility.usable {
+            // 官方二次确认弹窗内容：三条规则完全一致
+            Text(languageManager.tr("使用%1$@", arguments: [card.displayName]))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.kimiTextPrimary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ruleBullet(monthlyRuleText(card))
+                ruleBullet(languageManager.tr("Code 的 5 小时用量清零；旧版套餐的每周用量同时清零"))
+                ruleBullet(languageManager.tr("各项额度的原自动恢复时间不变"))
+            }
+
+            if let submitErrorMessage {
+                Text(submitErrorMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                ResetCardDialogButton(
+                    title: languageManager.tr("取消"),
+                    style: .secondary,
+                    disabled: isSubmitting,
+                    action: onClose
+                )
+                ResetCardDialogButton(
+                    title: languageManager.tr("确认使用"),
+                    style: .primary,
+                    isLoading: isSubmitting,
+                    disabled: isSubmitting,
+                    action: { confirmUse(card) }
+                )
+            }
+        } else {
+            let message = infoMessage ?? ineligibleMessage(eligibility)
+            messageBlock(title: card.displayName, text: message)
+            HStack {
+                Spacer()
+                ResetCardDialogButton(title: languageManager.tr("我知道了"), style: .secondary, action: onClose)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func resultContent(_ result: ResetCardUseResult) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: result.quotaRefreshed ? "info.circle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 18))
+                .foregroundStyle(result.quotaRefreshed ? Color.orange : Color.green)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(result.quotaRefreshed ? languageManager.tr("额度已自然恢复，未消耗重置卡") : languageManager.tr("重置成功，额度已恢复"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.kimiTextPrimary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        HStack {
+            Spacer()
+            ResetCardDialogButton(title: languageManager.tr("完成"), style: .primary, action: onClose)
+        }
+    }
+
+    @ViewBuilder
+    private func messageBlock(title: String? = nil, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.kimiTextPrimary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(.kimiTextSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func ruleBullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("•")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.kimiBlue)
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(.kimiTextSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func monthlyRuleText(_ card: ResetCardItem) -> String {
+        if let pct = card.monthlyPercentText {
+            return languageManager.tr("恢复相当于套餐月额度 %1$@ 的可用额度，最多恢复至满额", arguments: [pct])
+        }
+        return languageManager.tr("按卡面比例恢复套餐月额度的可用额度，最多恢复至满额")
+    }
+
+    private func expiryLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private func ineligibleMessage(_ eligibility: ResetCardEligibility?) -> String {
+        guard let eligibility else { return infoMessage ?? languageManager.tr("当前暂时无法使用") }
+        switch eligibility.reason {
+        case "no_quota_used":
+            return languageManager.tr("当前额度未消耗，无需使用重置卡")
+        case "not_paid_member":
+            return languageManager.tr("当前套餐暂不支持使用")
+        case "card_expired":
+            return languageManager.tr("重置卡已过期")
+        case "card_used":
+            return languageManager.tr("重置卡已使用")
+        case "processing":
+            return languageManager.tr("重置卡正在处理中，请稍后再试")
+        default:
+            return languageManager.tr("当前暂时无法使用")
+        }
+    }
+
+    private func isOfficialBusinessError(_ code: String?) -> Bool {
+        code?.hasPrefix("REASON_QUOTA_RESET_") == true
+    }
+
+    private func startCheck(_ card: ResetCardItem) {
+        selectedCard = card
+        isChecking = true
+        eligibility = nil
+        infoMessage = nil
+        submitErrorMessage = nil
+
+        Task { @MainActor in
+            guard let token = await model.accessTokenForUserAction(accountID: account.id) else {
+                isChecking = false
+                infoMessage = languageManager.tr("登录状态已失效，请重新登录后再试")
+                return
+            }
+            let result = await service.checkResetCardEligibility(cardID: card.id, token: token)
+            isChecking = false
+            switch result {
+            case .success(let value):
+                eligibility = value
+            case .failure(let error):
+                if error.code == "REASON_QUOTA_RESET_NOT_PAID_MEMBER" {
+                    infoMessage = languageManager.tr("当前套餐暂不支持使用")
+                } else if isOfficialBusinessError(error.code) {
+                    infoMessage = error.message
+                } else {
+                    infoMessage = languageManager.tr("当前暂时无法使用")
+                }
+            }
+        }
+    }
+
+    private func confirmUse(_ card: ResetCardItem) {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        submitErrorMessage = nil
+
+        Task { @MainActor in
+            guard let token = await model.accessTokenForUserAction(accountID: account.id) else {
+                isSubmitting = false
+                submitErrorMessage = languageManager.tr("登录状态已失效，请重新登录后再试")
+                return
+            }
+            let result = await service.useResetCard(cardID: card.id, token: token)
+            isSubmitting = false
+            switch result {
+            case .success(let value):
+                useResult = value
+                // 官方核销成功后立即刷新额度与卡片列表
+                model.refresh(showsLoading: false)
+            case .failure(let error):
+                if isOfficialBusinessError(error.code) {
+                    submitErrorMessage = error.message
+                } else {
+                    submitErrorMessage = languageManager.tr("重置失败，请稍后再试")
+                }
+            }
+        }
+    }
+}
+
+/// 弹层内统一规格的按钮：主按钮蓝底白字、次按钮浅底，均带悬停高亮、手型光标与禁用态。
+private struct ResetCardDialogButton: View {
+    enum Style { case primary, secondary }
+
+    let title: String
+    let style: Style
+    var isLoading: Bool = false
+    var disabled: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var isInteractive: Bool { !disabled && !isLoading }
+
+    var body: some View {
+        Button(action: { if isInteractive { action() } }) {
+            ZStack {
+                if isLoading {
+                    LoadingRing()
+                        .frame(width: 11, height: 11)
+                } else {
+                    Text(title)
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(backgroundColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled || isLoading)
+        .cursor(isInteractive ? .pointingHand : .arrow)
+        .onHover { hovering in isHovered = isInteractive ? hovering : false }
+    }
+
+    private var foregroundColor: Color {
+        switch style {
+        case .primary:
+            return isInteractive ? .white : .kimiTextTertiary
+        case .secondary:
+            return isInteractive ? (isHovered ? Color.kimiTextPrimary : Color.kimiTextSecondary) : .kimiTextTertiary
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch style {
+        case .primary:
+            if !isInteractive { return Color.kimiBlue.opacity(0.25) }
+            return Color.kimiBlue.opacity(isHovered ? 0.85 : 1.0)
+        case .secondary:
+            return Color.kimiTextPrimary.opacity(isHovered && isInteractive ? 0.12 : 0.07)
+        }
     }
 }
 
@@ -6019,6 +6431,13 @@ final class KimiCodeBarModel: ObservableObject {
         accountCheckinErrors.removeValue(forKey: id)
         accountWorkBuddySwitchErrors.removeValue(forKey: id)
         syncPrimaryCompat()
+    }
+
+    /// 供用户主动点击「使用重置卡」时获取当前账号的新鲜 OAuth token（过期自动续期；非 OAuth 返回 nil）
+    func accessTokenForUserAction(accountID: UUID) async -> String? {
+        guard let account = accounts.first(where: { $0.id == accountID }) else { return nil }
+        guard case .oauth = account.credential else { return nil }
+        return await resolveAccessToken(for: accountID)
     }
 
     /// 设置账号是否在主面板显示（隐藏不删除凭证，账号管理页仍保留该账号）

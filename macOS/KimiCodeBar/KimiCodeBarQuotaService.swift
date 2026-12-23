@@ -31,6 +31,47 @@ struct BoosterWallet: Equatable {
     var topupLimitYuan: Double { Double(topupLimitCents) / 100.0 }
 }
 
+struct ResetCardItem: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let expiredAt: Date?
+    let status: String
+
+    /// 官方默认卡名兜底（card_name 为空时显示「额度重置卡」）
+    var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? LanguageManager.tr("额度重置卡") : trimmed
+    }
+
+    /// 官方从卡名文本中正则提取百分比（如「50%」），用于确认弹窗提示恢复比例
+    var monthlyPercentText: String? {
+        guard let regex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?%"#) else { return nil }
+        let range = NSRange(name.startIndex..<name.endIndex, in: name)
+        guard let match = regex.firstMatch(in: name, range: range),
+              let r = Range(match.range, in: name) else { return nil }
+        return String(name[r])
+    }
+}
+
+struct ResetCardEligibility: Equatable {
+    let usable: Bool
+    let reason: String
+    let isLegacyPlan: Bool
+    let resetCode5h: Bool
+    let resetCode7d: Bool
+}
+
+struct ResetCardUseResult: Equatable {
+    let card: ResetCardItem
+    let quotaRefreshed: Bool
+}
+
+struct ResetCardAPIError: Error, Equatable {
+    let message: String
+    let code: String?
+    let statusCode: Int
+}
+
 struct KimiQuota: Equatable {
     /// 7 天（周）用量。新会员体系（月度计费套餐）已取消每周额度，
     /// 后端响应中不再有该窗口，此时为 nil，UI 不展示周维度。
@@ -47,6 +88,8 @@ struct KimiQuota: Equatable {
     var resetCardCount: Int = 0
     /// 可用重置卡中最早的到期时间（无可用卡或接口未返回有效时间时为 nil）
     var resetCardNextExpiry: Date? = nil
+    /// 当前可用重置卡完整列表（供「使用」按钮核销选择）
+    var resetCards: [ResetCardItem] = []
     /// 账号唯一标识（user 对象中的 id/phone/email，取第一个非空值；都没有则为 nil）。
     /// 仅用于多账号添加时的尽力去重，界面不展示。
     let userIdentifier: String?
@@ -136,17 +179,18 @@ final class KimiCodeBarQuotaService {
                 return .failure(.invalidResponse)
             }
             let cards = await fetchAvailableResetCards(token: token)
+            quota.resetCards = cards
             quota.resetCardCount = cards.count
-            quota.resetCardNextExpiry = cards.nextExpiry
+            quota.resetCardNextExpiry = cards.compactMap(\.expiredAt).min()
             return .success(quota)
         } catch {
             return .failure(.networkError(error.localizedDescription))
         }
     }
 
-    private func fetchAvailableResetCards(token: String) async -> (count: Int, nextExpiry: Date?) {
+    private func fetchAvailableResetCards(token: String) async -> [ResetCardItem] {
         guard let url = URL(string: "https://api.kimi.com/coding/v1/quota-reset-cards?page_size=100") else {
-            return (0, nil)
+            return []
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -155,10 +199,136 @@ final class KimiCodeBarQuotaService {
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let available = json["available_cards"] as? [[String: Any]] else {
-            return (0, nil)
+            return []
         }
-        let expiries = available.compactMap { ($0["expired_at"] as? String).flatMap { parseDate($0) } }
-        return (available.count, expiries.min())
+        return available.compactMap { Self.parseResetCard($0, parseDate: parseDate) }
+    }
+
+    nonisolated private static func parseResetCard(
+        _ dict: [String: Any],
+        parseDate: (String?) -> Date?
+    ) -> ResetCardItem? {
+        guard let id = dict["id"] as? String, !id.isEmpty else { return nil }
+        return ResetCardItem(
+            id: id,
+            name: dict["card_name"] as? String ?? "",
+            expiredAt: parseDate(dict["expired_at"] as? String),
+            status: dict["status"] as? String ?? "available"
+        )
+    }
+
+    private var languageHeaderValue: String {
+        LanguageManager.resolvedLanguage == .zhHans ? "zh-CN" : "en-US"
+    }
+
+    private func buildResetCardRequest(path: String, method: String) -> URLRequest? {
+        guard let encodedID = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.kimi.com/coding/v1/quota-reset-cards/\(encodedID)") else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(languageHeaderValue, forHTTPHeaderField: "X-Language")
+        return request
+    }
+
+    /// 使用前资格检查（官方第一步，只读）：GET /quota-reset-cards/{id}/eligibility
+    func checkResetCardEligibility(cardID: String, token: String) async -> Result<ResetCardEligibility, ResetCardAPIError> {
+        guard var request = buildResetCardRequest(path: "\(cardID)/eligibility", method: "GET") else {
+            return .failure(ResetCardAPIError(message: "无效请求地址", code: nil, statusCode: -1))
+        }
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return .failure(ResetCardAPIError(message: LanguageManager.tr("网络错误"), code: nil, statusCode: -1))
+            }
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if http.statusCode != 200 {
+                let err = Self.extractAPIError(json, statusCode: http.statusCode)
+                return .failure(ResetCardAPIError(message: err.message, code: err.code, statusCode: http.statusCode))
+            }
+            guard let json, let usable = json["usable"] as? Bool else {
+                return .failure(ResetCardAPIError(message: LanguageManager.tr("无法解析 API 返回数据"), code: nil, statusCode: http.statusCode))
+            }
+            let reason = (json["reason"] as? String) ?? (usable ? "none" : "unspecified")
+            return .success(ResetCardEligibility(
+                usable: usable,
+                reason: reason,
+                isLegacyPlan: json["is_legacy_plan"] as? Bool ?? false,
+                resetCode5h: json["reset_code_5h"] as? Bool ?? false,
+                resetCode7d: json["reset_code_7d"] as? Bool ?? false
+            ))
+        } catch {
+            return .failure(ResetCardAPIError(message: error.localizedDescription, code: nil, statusCode: -1))
+        }
+    }
+
+    /// 核销重置卡（官方确认后第二步）：POST /quota-reset-cards/{id}/use，无 body
+    func useResetCard(cardID: String, token: String) async -> Result<ResetCardUseResult, ResetCardAPIError> {
+        guard let url = URL(string: "https://api.kimi.com/coding/v1/quota-reset-cards/\(cardID)/use") else {
+            return .failure(ResetCardAPIError(message: "无效请求地址", code: nil, statusCode: -1))
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(languageHeaderValue, forHTTPHeaderField: "X-Language")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return .failure(ResetCardAPIError(message: LanguageManager.tr("网络错误"), code: nil, statusCode: -1))
+            }
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if http.statusCode != 200 {
+                let err = Self.extractAPIError(json, statusCode: http.statusCode)
+                return .failure(ResetCardAPIError(message: err.message, code: err.code, statusCode: http.statusCode))
+            }
+            guard let cardDict = json?["card"] as? [String: Any],
+                  let card = Self.parseResetCard(cardDict, parseDate: parseDate) else {
+                return .failure(ResetCardAPIError(message: LanguageManager.tr("无法解析 API 返回数据"), code: nil, statusCode: http.statusCode))
+            }
+            return .success(ResetCardUseResult(card: card, quotaRefreshed: json?["quota_refreshed"] as? Bool ?? false))
+        } catch {
+            return .failure(ResetCardAPIError(message: error.localizedDescription, code: nil, statusCode: -1))
+        }
+    }
+
+    /// 与官方 CLI 一致的 error.code / message 提取（ue / C 函数规则）
+    nonisolated private static func extractAPIError(_ json: [String: Any]?, statusCode: Int) -> (message: String, code: String?) {
+        var code: String?
+        if let dict = json {
+            let rawError = dict["error"]
+            let errorDict = rawError as? [String: Any]
+            code = errorDict?["code"] as? String
+            if code == nil { code = dict["code"] as? String }
+
+            var message: String?
+            for key in ["error_description", "message", "detail"] {
+                if let v = dict[key] as? String, !v.trimmingCharacters(in: .whitespaces).isEmpty {
+                    message = v
+                    break
+                }
+            }
+            if message == nil, let errStr = rawError as? String, !errStr.isEmpty {
+                message = errStr
+            }
+            if message == nil, let errorDict {
+                for key in ["message", "error_description", "detail"] {
+                    if let v = errorDict[key] as? String, !v.trimmingCharacters(in: .whitespaces).isEmpty {
+                        message = v
+                        break
+                    }
+                }
+            }
+            if let message {
+                return (message, code)
+            }
+        }
+        return ("HTTP \(statusCode)", code)
     }
 
     func fetchDisplayText(token: String) async -> String {
