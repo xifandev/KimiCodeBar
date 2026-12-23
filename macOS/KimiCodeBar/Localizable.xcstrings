@@ -4146,6 +4146,17 @@
           }
         }
       }
+    },
+    "额度重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota Reset Card"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

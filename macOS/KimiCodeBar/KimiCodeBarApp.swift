@@ -3449,7 +3449,7 @@ private struct ResetCardSummaryCard: View {
             .frame(width: 32, height: 32)
 
             VStack(alignment: .leading, spacing: 2) {
-                LText("重置卡")
+                LText("额度重置卡")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.kimiTextSecondary)
 
