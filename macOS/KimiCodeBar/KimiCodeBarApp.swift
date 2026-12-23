@@ -3616,8 +3616,8 @@ private struct CompactMonthlyUsageCard: View {
 
 // MARK: - 多账号配额卡片
 
-/// 多账号：每个账号一张极简紧凑卡片。头部为账号名与标签，下方为 7天/5时 紧凑行 +
-/// 底部月额度专区（后端未返回时不展示，新会员体系无 7 天窗口时隐藏 7 天行），多账号时整组高度可控。
+/// 多账号：每个账号一张极简紧凑卡片。头部为账号名与标签，下方为 5时 紧凑行 +
+/// 底部月额度专区（后端未返回时不展示）与重置卡数量，多账号时整组高度可控。
 private struct AccountQuotaCard: View {
     let account: KimiAccount
     let isPrimary: Bool
@@ -3703,28 +3703,15 @@ private struct AccountQuotaCard: View {
                         .lineLimit(1)
                 }
 
-                // 多账号统一使用极简风格：7天 / 5时 单行紧凑排列；月限额放在卡片内部底部的独立专区，
-                // 用分隔线与上方周期限额区分，后端未返回时不展示。
-                // 新会员体系无 7 天窗口时「7天」行不渲染（首次拉取前 quota == nil，先按老套餐占位）。
-                VStack(alignment: .leading, spacing: 6) {
-                    if quota == nil || quota?.weekly != nil {
-                        MinimalQuotaRow(
-                            label: "7天",
-                            reset: quota?.weekly?.timeUntilReset,
-                            percentage: quota?.weekly?.percentage,
-                            color: .kimiBlue,
-                            isLoading: isLoadingState
-                        )
-                    }
-
-                    MinimalQuotaRow(
-                        label: "5时",
-                        reset: quota?.fiveHour.timeUntilReset,
-                        percentage: quota?.fiveHour.percentage,
-                        color: .orange,
-                        isLoading: isLoadingState
-                    )
-                }
+                // 多账号统一只展示 5时 + 每月限额（官方已取消周限额，接口下发的空壳 usage 不再作为 7天 展示）；
+                // 月限额放在卡片内部底部的独立专区，用分隔线与上方限额区分，后端未返回时不展示。
+                MinimalQuotaRow(
+                    label: "5时",
+                    reset: quota?.fiveHour.timeUntilReset,
+                    percentage: quota?.fiveHour.percentage,
+                    color: .orange,
+                    isLoading: isLoadingState
+                )
 
                 if let monthly = quota?.monthly {
                     MinimalMonthlySection(
@@ -3732,6 +3719,22 @@ private struct AccountQuotaCard: View {
                         percentage: monthly.percentage,
                         isLoading: isLoadingState
                     )
+                    .padding(.top, 2)
+                }
+
+                if account.provider == .kimi {
+                    HStack(spacing: 8) {
+                        LText("重置卡")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.kimiTextSecondary)
+
+                        Spacer(minLength: 8)
+
+                        Text("\(quota?.resetCardCount ?? 0)")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.kimiTextPrimary)
+                    }
                     .padding(.top, 2)
                 }
 
@@ -3852,7 +3855,7 @@ private struct MinimalQuotaRow: View {
 // MARK: - 极简月额度专区
 
 /// 多账号卡片「极简」风格底部的月额度区域：仍在同一张卡片内，
-/// 顶部一条细分隔线与 7天/5时 分区，下方为完整标题 + 百分比 + 重置时间与通栏进度条。
+/// 顶部一条细分隔线与 5时 分区，下方为完整标题 + 百分比 + 重置时间与通栏进度条。
 private struct MinimalMonthlySection: View {
     let reset: String?
     let percentage: Int?

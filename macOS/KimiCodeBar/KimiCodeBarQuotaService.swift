@@ -43,6 +43,8 @@ struct KimiQuota: Equatable {
     let monthly: QuotaDetail?
     let membershipLevel: String?
     let boosterWallet: BoosterWallet?
+    /// 可用重置卡数量（来自独立的 /quota-reset-cards 接口，拉取失败时为 0）
+    var resetCardCount: Int = 0
     /// 账号唯一标识（user 对象中的 id/phone/email，取第一个非空值；都没有则为 nil）。
     /// 仅用于多账号添加时的尽力去重，界面不展示。
     let userIdentifier: String?
@@ -128,13 +130,30 @@ final class KimiCodeBarQuotaService {
                 return .failure(.httpError(statusCode: http.statusCode, message: message))
             }
 
-            guard let quota = parse(data) else {
+            guard var quota = parse(data) else {
                 return .failure(.invalidResponse)
             }
+            quota.resetCardCount = await fetchAvailableResetCardCount(token: token)
             return .success(quota)
         } catch {
             return .failure(.networkError(error.localizedDescription))
         }
+    }
+
+    private func fetchAvailableResetCardCount(token: String) async -> Int {
+        guard let url = URL(string: "https://api.kimi.com/coding/v1/quota-reset-cards?page_size=100") else {
+            return 0
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let available = json["available_cards"] as? [Any] else {
+            return 0
+        }
+        return available.count
     }
 
     func fetchDisplayText(token: String) async -> String {

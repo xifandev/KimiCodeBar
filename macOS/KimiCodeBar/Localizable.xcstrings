@@ -4160,6 +4160,17 @@
         }
       }
     },
+    "重置卡": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Cards"
+          }
+        }
+      }
+    },
     "从本机 Codex 读取": {
       "extractionState": "manual",
       "localizations": {
