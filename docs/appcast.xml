@@ -3,12 +3,12 @@
     <channel>
         <title>KimiCodeBar</title>
         <item>
-            <title>1.7.2</title>
-            <pubDate>Fri, 23 Oct 2026 04:25:20 +0000</pubDate>
-            <sparkle:version>1.7.2</sparkle:version>
-            <sparkle:shortVersionString>1.7.2</sparkle:shortVersionString>
+            <title>1.7.3</title>
+            <pubDate>Wed, 23 Dec 2026 11:03:01 +0000</pubDate>
+            <sparkle:version>1.7.3</sparkle:version>
+            <sparkle:shortVersionString>1.7.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/xifandev/KimiCodeBar/releases/download/v1.7.2/KimiCodeBar-1.7.2-sparkle-update.zip" length="4121338" type="application/octet-stream" sparkle:edSignature="KvAkikV4nB/uTj/lO+tRMYmFiqwk4RyxRuAjILRP72bBuGfiaDSN+awI4iEH7LNplUAtI38RKm6Y2vAo61wXDg=="/>
+            <enclosure url="https://github.com/xifandev/KimiCodeBar/releases/download/v1.7.3/KimiCodeBar-1.7.3-sparkle-update.zip" length="5341264" type="application/octet-stream" sparkle:edSignature="RCqRFKhzw5WpJxA66abaaqNg0CPoaw04anu/213WhXSJGMJ9lXJfJRJy9JkNw2MQsq4V0lHZ8OeVdlZ8Aqe7DA=="/>
         <sparkle:releaseNotesLink>https://xifandev.github.io/KimiCodeBar/release-notes.html</sparkle:releaseNotesLink>
         </item>
     </channel>
