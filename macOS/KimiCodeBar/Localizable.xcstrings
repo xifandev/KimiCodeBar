@@ -4191,17 +4191,6 @@
         }
       }
     },
-    "仅 OAuth 授权账号支持使用": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only OAuth accounts support this action"
-          }
-        }
-      }
-    },
     "选择要使用的重置卡": {
       "extractionState": "manual",
       "localizations": {
@@ -4407,6 +4396,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign-in has expired; please log in again"
+          }
+        }
+      }
+    },
+    "关闭": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        }
+      }
+    },
+    "返回": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        }
+      }
+    },
+    "当前可用额度重置卡为 0 张": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 Quota Reset Cards Available"
+          }
+        }
+      }
+    },
+    "官方只在有具体卡片时才能发起资格检查与核销，当前不会请求扣卡接口。你可以预览下面几种状态的提示样式（纯本地演示，不发请求）：": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official APIs require a specific card ID, so no redemption request is sent when there are no cards. Preview the UI states below (local demo only, no network requests):"
+          }
+        }
+      }
+    },
+    "二次确认弹窗（示例卡）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmation Dialog (Sample Card)"
+          }
+        }
+      }
+    },
+    "额度未消耗提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Quota Used Message"
+          }
+        }
+      }
+    },
+    "套餐不支持提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan Unsupported Message"
+          }
+        }
+      }
+    },
+    "卡片已过期提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card Expired Message"
+          }
+        }
+      }
+    },
+    "核销成功提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redemption Success Message"
+          }
+        }
+      }
+    },
+    "自然恢复未扣卡提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Natural Recovery (No Card Used) Message"
+          }
+        }
+      }
+    },
+    "额度重置卡 50%（示例）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota Reset Card 50% (Sample)"
+          }
+        }
+      }
+    },
+    "预览示意 · 不请求接口、不核销": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview only — no requests or redemption"
           }
         }
       }

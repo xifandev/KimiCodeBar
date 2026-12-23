@@ -3434,15 +3434,6 @@ private struct ResetCardSummaryCard: View {
         quota?.resetCardNextExpiry
     }
 
-    private var isOAuth: Bool {
-        if case .oauth = account.credential { return true }
-        return false
-    }
-
-    private var canUse: Bool {
-        count > 0 && isOAuth
-    }
-
     private var expiryPillText: String? {
         guard count > 0 else { return nil }
         if let nextExpiry {
@@ -3501,27 +3492,20 @@ private struct ResetCardSummaryCard: View {
             }
 
             Button {
-                guard canUse else { return }
                 showUsePopover = true
             } label: {
                 LText("使用")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(canUse ? Color.white : Color.kimiTextTertiary)
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(
-                        canUse
-                            ? Color.kimiBlue.opacity(isHoveredUseButton ? 0.85 : 1.0)
-                            : Color.kimiTextPrimary.opacity(0.08)
-                    )
+                    .background(Color.kimiBlue.opacity(isHoveredUseButton ? 0.85 : 1.0))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .cursor(canUse ? .pointingHand : .arrow)
-            .help(canUse ? "" : (count == 0 ? languageManager.tr("暂无可用重置卡") : languageManager.tr("仅 OAuth 授权账号支持使用")))
-            .onHover { isHoveredUseButton = canUse ? $0 : false }
-            .disabled(!canUse)
+            .cursor(.pointingHand)
+            .onHover { isHoveredUseButton = $0 }
             .popover(isPresented: $showUsePopover, arrowEdge: .top) {
                 ResetCardUsePopoverView(account: account) {
                     showUsePopover = false
@@ -3564,6 +3548,7 @@ private struct ResetCardUsePopoverView: View {
     @State private var isSubmitting = false
     @State private var submitErrorMessage: String?
     @State private var useResult: ResetCardUseResult?
+    @State private var isPreview = false
     @State private var hoveredRowID: String?
 
     private let service = KimiCodeBarQuotaService()
@@ -3590,20 +3575,20 @@ private struct ResetCardUsePopoverView: View {
         .onAppear {
             if cards.count == 1, let only = cards.first {
                 startCheck(only)
-            } else if cards.isEmpty {
-                infoMessage = languageManager.tr("暂无可用重置卡")
             }
         }
     }
 
     @ViewBuilder
     private var chooseCardContent: some View {
-        if let infoMessage {
+        if !cards.isEmpty, let infoMessage {
             messageBlock(text: infoMessage)
             HStack {
                 Spacer()
                 ResetCardDialogButton(title: languageManager.tr("好"), style: .secondary, action: onClose)
             }
+        } else if cards.isEmpty {
+            emptyAndPreviewMenuContent
         } else {
             LText("选择要使用的重置卡")
                 .font(.system(size: 13, weight: .semibold))
@@ -3647,6 +3632,94 @@ private struct ResetCardUsePopoverView: View {
         }
     }
 
+    /// 0 张可用时的弹层：说明当前不会发起扣卡请求，并提供纯本地的官方提示样式预览列表
+    private var emptyAndPreviewMenuContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(languageManager.tr("当前可用额度重置卡为 0 张"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.kimiTextPrimary)
+
+            Text(languageManager.tr("官方只在有具体卡片时才能发起资格检查与核销，当前不会请求扣卡接口。你可以预览下面几种状态的提示样式（纯本地演示，不发请求）："))
+                .font(.system(size: 11))
+                .foregroundStyle(.kimiTextSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 4) {
+                previewRow(title: languageManager.tr("二次确认弹窗（示例卡）")) {
+                    openPreviewSample(reason: nil, usable: true)
+                }
+                previewRow(title: languageManager.tr("额度未消耗提示")) {
+                    openPreviewSample(reason: "no_quota_used", usable: false)
+                }
+                previewRow(title: languageManager.tr("套餐不支持提示")) {
+                    openPreviewSample(reason: "not_paid_member", usable: false)
+                }
+                previewRow(title: languageManager.tr("卡片已过期提示")) {
+                    openPreviewSample(reason: "card_expired", usable: false)
+                }
+                previewRow(title: languageManager.tr("核销成功提示")) {
+                    openPreviewResult(quotaRefreshed: false)
+                }
+                previewRow(title: languageManager.tr("自然恢复未扣卡提示")) {
+                    openPreviewResult(quotaRefreshed: true)
+                }
+            }
+
+            HStack {
+                Spacer()
+                ResetCardDialogButton(title: languageManager.tr("关闭"), style: .secondary, action: onClose)
+            }
+        }
+    }
+
+    private func previewRow(title: String, action: @escaping () -> Void) -> some View {
+        PreviewRowButton(title: title, action: action)
+    }
+
+    private var samplePreviewCard: ResetCardItem {
+        ResetCardItem(
+            id: "preview-only",
+            name: languageManager.tr("额度重置卡 50%（示例）"),
+            expiredAt: Date().addingTimeInterval(30 * 86400),
+            status: "available"
+        )
+    }
+
+    private func openPreviewSample(reason: String?, usable: Bool) {
+        isPreview = true
+        selectedCard = samplePreviewCard
+        isChecking = false
+        submitErrorMessage = nil
+        useResult = nil
+        eligibility = ResetCardEligibility(
+            usable: usable,
+            reason: reason ?? "none",
+            isLegacyPlan: false,
+            resetCode5h: true,
+            resetCode7d: false
+        )
+        infoMessage = nil
+    }
+
+    private func openPreviewResult(quotaRefreshed: Bool) {
+        isPreview = true
+        selectedCard = samplePreviewCard
+        isChecking = false
+        submitErrorMessage = nil
+        useResult = ResetCardUseResult(card: samplePreviewCard, quotaRefreshed: quotaRefreshed)
+    }
+
+    private func backToPreviewMenu() {
+        isPreview = false
+        selectedCard = nil
+        eligibility = nil
+        infoMessage = nil
+        submitErrorMessage = nil
+        isChecking = false
+        useResult = nil
+    }
+
     private var checkingContent: some View {
         HStack(spacing: 8) {
             LoadingRing()
@@ -3662,6 +3735,9 @@ private struct ResetCardUsePopoverView: View {
     @ViewBuilder
     private func selectedCardContent(_ card: ResetCardItem) -> some View {
         if let eligibility, eligibility.usable {
+            if isPreview {
+                previewBadge
+            }
             // 官方二次确认弹窗内容：三条规则完全一致
             Text(languageManager.tr("使用%1$@", arguments: [card.displayName]))
                 .font(.system(size: 13, weight: .semibold))
@@ -3686,10 +3762,10 @@ private struct ResetCardUsePopoverView: View {
             HStack(spacing: 8) {
                 Spacer()
                 ResetCardDialogButton(
-                    title: languageManager.tr("取消"),
+                    title: isPreview ? languageManager.tr("返回") : languageManager.tr("取消"),
                     style: .secondary,
                     disabled: isSubmitting,
-                    action: onClose
+                    action: { isPreview ? backToPreviewMenu() : onClose() }
                 )
                 ResetCardDialogButton(
                     title: languageManager.tr("确认使用"),
@@ -3700,17 +3776,28 @@ private struct ResetCardUsePopoverView: View {
                 )
             }
         } else {
+            if isPreview {
+                previewBadge
+            }
             let message = infoMessage ?? ineligibleMessage(eligibility)
             messageBlock(title: card.displayName, text: message)
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
-                ResetCardDialogButton(title: languageManager.tr("我知道了"), style: .secondary, action: onClose)
+                if isPreview {
+                    ResetCardDialogButton(title: languageManager.tr("返回"), style: .secondary, action: backToPreviewMenu)
+                    ResetCardDialogButton(title: languageManager.tr("关闭"), style: .secondary, action: onClose)
+                } else {
+                    ResetCardDialogButton(title: languageManager.tr("我知道了"), style: .secondary, action: onClose)
+                }
             }
         }
     }
 
     @ViewBuilder
     private func resultContent(_ result: ResetCardUseResult) -> some View {
+        if isPreview {
+            previewBadge
+        }
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: result.quotaRefreshed ? "info.circle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 18))
@@ -3724,10 +3811,23 @@ private struct ResetCardUsePopoverView: View {
             }
             Spacer(minLength: 0)
         }
-        HStack {
+        HStack(spacing: 8) {
             Spacer()
+            if isPreview {
+                ResetCardDialogButton(title: languageManager.tr("返回"), style: .secondary, action: backToPreviewMenu)
+            }
             ResetCardDialogButton(title: languageManager.tr("完成"), style: .primary, action: onClose)
         }
+    }
+
+    private var previewBadge: some View {
+        Text(languageManager.tr("预览示意 · 不请求接口、不核销"))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.orange.opacity(0.12))
+            .clipShape(Capsule())
     }
 
     @ViewBuilder
@@ -3829,6 +3929,10 @@ private struct ResetCardUsePopoverView: View {
 
     private func confirmUse(_ card: ResetCardItem) {
         guard !isSubmitting else { return }
+        if isPreview {
+            useResult = ResetCardUseResult(card: card, quotaRefreshed: false)
+            return
+        }
         isSubmitting = true
         submitErrorMessage = nil
 
@@ -3853,6 +3957,36 @@ private struct ResetCardUsePopoverView: View {
                 }
             }
         }
+    }
+}
+
+/// 预览菜单行按钮：悬停高亮、手型光标。
+private struct PreviewRowButton: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isHovered ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.kimiTextTertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.kimiTextPrimary.opacity(isHovered ? 0.09 : 0.04))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .onHover { isHovered = $0 }
     }
 }
 
