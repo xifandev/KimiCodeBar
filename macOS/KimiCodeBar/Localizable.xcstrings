@@ -276,28 +276,6 @@
         }
       }
     },
-    "CLI 使用中": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CLI Active"
-          }
-        }
-      }
-    },
-    "CLI 当前登录的账号未保存到 Bar，切换后其凭证将被覆盖，需要重新登录才能恢复。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The account currently logged in to the CLI is not saved in Bar. Switching will overwrite its credentials, and it will need to log in again to recover."
-          }
-        }
-      }
-    },
     "设为 DSH CLI": {
       "extractionState": "manual",
       "localizations": {
@@ -465,29 +443,6 @@
         }
       }
     },
-    "Kimi Web": {},
-    "Kimi Web 卡片": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kimi Web Card"
-          }
-        }
-      }
-    },
-    "Kimi Web 运行版本 %1$@ 低于已安装版本 %2$@，建议重启服务。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kimi Web is running %1$@, which is older than the installed %2$@. A restart is recommended."
-          }
-        }
-      }
-    },
     "Kimi 前缀": {
       "extractionState": "stale",
       "localizations": {
@@ -522,17 +477,6 @@
         }
       }
     },
-    "KimiCode %1$@ 可供下载，您现在的版本是 %2$@。要现在下载吗？": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "KimiCode %1$@ is available—you're now running %2$@. Do you want to download it now?"
-          }
-        }
-      }
-    },
     "KimiCode Bar": {},
     "KimiCode Bar 设置": {
       "extractionState": "stale",
@@ -541,29 +485,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "KimiCode Bar Settings"
-          }
-        }
-      }
-    },
-    "KimiCode CLI": {},
-    "KimiCode CLI 检查更新": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "KimiCode CLI Update Check"
-          }
-        }
-      }
-    },
-    "KimiCode CLI 版本号": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "KimiCode CLI Version"
           }
         }
       }
@@ -914,17 +835,6 @@
         }
       }
     },
-    "仍然切换": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch Anyway"
-          }
-        }
-      }
-    },
     "从 WorkBuddy 桌面端读取": {
       "extractionState": "stale",
       "localizations": {
@@ -1046,17 +956,6 @@
         }
       }
     },
-    "停止": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop"
-          }
-        }
-      }
-    },
     "充值": {
       "extractionState": "stale",
       "localizations": {
@@ -1112,17 +1011,6 @@
         }
       }
     },
-    "关闭后打开面板和后台都不再检查新版本": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When disabled, no update checks on panel open or in background"
-          }
-        }
-      }
-    },
     "其他登录方式": {
       "extractionState": "stale",
       "localizations": {
@@ -1141,39 +1029,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "min"
-          }
-        }
-      }
-    },
-    "切换 CLI 账号": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch CLI Account"
-          }
-        }
-      }
-    },
-    "切换失败": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch Failed"
-          }
-        }
-      }
-    },
-    "切换账号": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch Account"
           }
         }
       }
@@ -1442,17 +1297,6 @@
         }
       }
     },
-    "启动": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start"
-          }
-        }
-      }
-    },
     "启动 Qoder CN": {
       "extractionState": "stale",
       "localizations": {
@@ -1673,17 +1517,6 @@
         }
       }
     },
-    "安装更新": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Update"
-          }
-        }
-      }
-    },
     "完全开源，代码公开透明。": {
       "extractionState": "stale",
       "localizations": {
@@ -1724,39 +1557,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Opens the WorkBuddy sign-in page in a private system browser window. Sign in to any account and it will be added automatically. Re-authorize the same way when tokens expire."
-          }
-        }
-      }
-    },
-    "将把「%1$@」的凭证写入 Kimi CLI，之后新启动的 CLI 会话将使用该账号。\n\n%2$@": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This will write the credentials of “%1$@” to Kimi CLI. New CLI sessions will use this account.\n\n%2$@"
-          }
-        }
-      }
-    },
-    "将该账号的凭证写入 Kimi CLI，更换 CLI 的登录账号": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write this account’s credentials to Kimi CLI, changing the account the CLI logs in with."
-          }
-        }
-      }
-    },
-    "已停止": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stopped"
           }
         }
       }
@@ -1882,17 +1682,6 @@
         }
       }
     },
-    "异常": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Error"
-          }
-        }
-      }
-    },
     "归档于 %@": {
       "extractionState": "stale",
       "localizations": {
@@ -1999,17 +1788,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Phone"
-          }
-        }
-      }
-    },
-    "打开": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open"
           }
         }
       }
@@ -2190,28 +1968,6 @@
         }
       }
     },
-    "新版": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Version"
-          }
-        }
-      }
-    },
-    "新版本的 KimiCode 已经发布": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A new version of KimiCode is available"
-          }
-        }
-      }
-    },
     "无法从 Qoder CN 账号资料接口识别用户": {
       "extractionState": "stale",
       "localizations": {
@@ -2219,17 +1975,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Could not identify the user from the Qoder CN profile API"
-          }
-        }
-      }
-    },
-    "无法写入 CLI 凭证文件：%@": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to write the CLI credentials file: %@"
           }
         }
       }
@@ -2300,50 +2045,6 @@
         }
       }
     },
-    "日志接口请求失败：%@": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changelog API request failed: %@"
-          }
-        }
-      }
-    },
-    "日志接口返回内容中未找到版本信息": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No version information found in the changelog API response"
-          }
-        }
-      }
-    },
-    "日志接口返回内容无法解析": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to parse the changelog API response"
-          }
-        }
-      }
-    },
-    "日志接口返回异常状态码：%@": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The changelog API returned an unexpected status code: %@"
-          }
-        }
-      }
-    },
     "显示 API Key": {
       "extractionState": "stale",
       "localizations": {
@@ -2388,17 +2089,6 @@
         }
       }
     },
-    "暂无更新记录。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No update history available."
-          }
-        }
-      }
-    },
     "暂无符合条件的会话": {
       "extractionState": "stale",
       "localizations": {
@@ -2428,17 +2118,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Updated %@"
-          }
-        }
-      }
-    },
-    "更新内容": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What's New"
           }
         }
       }
@@ -2517,17 +2196,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not Authorized"
-          }
-        }
-      }
-    },
-    "未检测到": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Detected"
           }
         }
       }
@@ -2675,50 +2343,6 @@
         }
       }
     },
-    "检查更新间隔": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update Check Interval"
-          }
-        }
-      }
-    },
-    "检测中": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking"
-          }
-        }
-      }
-    },
-    "检测中…": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking…"
-          }
-        }
-      }
-    },
-    "检测到正在运行的 Kimi Code 会话：切换对它们不生效，且它们刷新登录状态时可能覆盖本次切换，建议先退出。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Running Kimi Code sessions detected: the switch does not affect them, and they may overwrite this switch when refreshing their login. Quit them first if possible."
-          }
-        }
-      }
-    },
     "欢迎 Star、提交 Issue 或参与共建，让这款工具变得更好。": {
       "extractionState": "stale",
       "localizations": {
@@ -2726,17 +2350,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stars, issues, and contributions are welcome—help make it better."
-          }
-        }
-      }
-    },
-    "正在加载更新内容…": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading release notes…"
           }
         }
       }
@@ -2884,50 +2497,6 @@
         }
       }
     },
-    "版本接口请求失败：%@": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Version API request failed: %@"
-          }
-        }
-      }
-    },
-    "版本接口返回内容中未找到版本号": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No version number found in the version API response"
-          }
-        }
-      }
-    },
-    "版本接口返回内容无法解析": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to parse the version API response"
-          }
-        }
-      }
-    },
-    "版本接口返回异常状态码：%@": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The version API returned an unexpected status code: %@"
-          }
-        }
-      }
-    },
     "登录 Google 账号": {
       "extractionState": "stale",
       "localizations": {
@@ -3016,17 +2585,6 @@
         }
       }
     },
-    "确定删除「%1$@」吗？只会删除 Bar 中保存的授权，不影响 Kimi CLI 的登录状态。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Are you sure you want to delete “%1$@”? This only removes the authorization saved in the Bar and does not affect Kimi CLI sign-in."
-          }
-        }
-      }
-    },
     "确认新增": {
       "extractionState": "stale",
       "localizations": {
@@ -3071,17 +2629,6 @@
         }
       }
     },
-    "稍后再说": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Later"
-          }
-        }
-      }
-    },
     "立即归档 %d 个会话": {
       "extractionState": "stale",
       "localizations": {
@@ -3100,17 +2647,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Scan Now"
-          }
-        }
-      }
-    },
-    "立即重启": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart Now"
           }
         }
       }
@@ -3522,17 +3058,6 @@
         }
       }
     },
-    "账号用于在 Bar 中查看配额；「切换账号」会把该账号的凭证写入 Kimi CLI，更换 CLI 的登录账号。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accounts are used to view quotas in Bar. “Switch Account” writes the account's credentials to Kimi CLI, changing the account the CLI logs in with."
-          }
-        }
-      }
-    },
     "账号管理": {
       "extractionState": "stale",
       "localizations": {
@@ -3606,28 +3131,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enter a new API Key. It takes effect once verified."
-          }
-        }
-      }
-    },
-    "运行中": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Running"
-          }
-        }
-      }
-    },
-    "近期更新日志": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recent Updates"
           }
         }
       }
@@ -3738,17 +3241,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Re-authorize this WorkBuddy account via browser"
-          }
-        }
-      }
-    },
-    "重启": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart"
           }
         }
       }

@@ -301,7 +301,7 @@ final class KimiAccountStore {
     // MARK: 路径
 
     /// Bar 专属的凭证存储路径。
-    /// 注意：刻意与 KimiCode CLI 的 ~/.kimi-code/credentials/kimi-code.json 隔离，
+    /// 注意：刻意与 Kimi Code 的 ~/.kimi-code/credentials/kimi-code.json 隔离，
     /// Bar 的授权、刷新、删除账号都只操作本文件，绝不读写 CLI 的凭证，
     /// 避免因 refresh_token 服务端轮换导致 CLI 凭证失效。
     static func credentialsFileURL() -> URL {

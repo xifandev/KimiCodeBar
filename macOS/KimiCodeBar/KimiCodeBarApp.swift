@@ -1113,9 +1113,6 @@ struct KimiMenu: View {
     #if DEBUG
     @State private var isHoveredDevLogo = false
     #endif
-    @State private var showUpdateAlert = false
-    @State private var kimiServerOperation: KimiServerOperation = .none
-    @State private var isKimiServerRestartHintDismissed = false
 
     private let consoleURL = URL(string: "https://www.kimi.com/code/console")!
     private let githubURL = URL(string: "https://github.com/xifandev/KimiCodeBar")!
@@ -1124,13 +1121,6 @@ struct KimiMenu: View {
     private var panelMaxHeight: CGFloat {
         let visibleHeight = NSScreen.main?.visibleFrame.height ?? 900
         return min(visibleHeight, max(320, visibleHeight * 0.85))
-    }
-
-    /// CLI 版本行显示条件：用户开启，或（启用检查更新且）检测到 CLI 新版本时强制显示（无视隐藏设置）。
-    /// 加 enableKimiCLIUpdateCheck 守卫：关闭检查更新后，即便磁盘缓存里有新版本号，也不强制冒出版本行。
-    private var shouldShowKimiVersionRow: Bool {
-        model.showKimiVersionRow
-        || (model.enableKimiCLIUpdateCheck && (model.pendingUpdateVersion != nil || model.hasCachedKimiUpdate))
     }
 
     /// App 版本行显示条件：用户开启，或检测到 App 新版本（含下载失败、待重启）时强制显示（无视隐藏设置）
@@ -1275,10 +1265,6 @@ struct KimiMenu: View {
                     LocalUsageCard()
                 }
 
-                // Kimi Web 卡片及重启提示条临时屏蔽（2026-07）：Kimi 官方将 Kimi Web 改为
-                // 纯前端展示，且移除了 web kill 等管理命令，启停管理失去意义。
-                // KimiServerCard / KimiServerRestartHint / startKimiServer / stopKimiServer
-                // 等实现全部保留，恢复时把对应调用加回此处即可。
             }
 
             // 操作按钮卡片
@@ -1304,70 +1290,6 @@ struct KimiMenu: View {
                     icon: "power",
                     action: { NSApplication.shared.terminate(nil) }
                 )
-            }
-
-            // KimiCode CLI 版本行：仅 Kimi 平台时显示；检测到新版本时无视设置强制显示
-            if shouldShowKimiVersionRow, model.primaryAccount?.provider != .deepseek {
-                HStack(alignment: .center, spacing: 10) {
-                    Text("KimiCode CLI")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.kimiTextTertiary)
-
-                    Spacer()
-
-                    HStack(spacing: 6) {
-                        Text(formatKimiVersion(model.kimiVersion))
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.kimiTextSecondary)
-
-                        if model.updateErrorMessage != nil && !model.updateErrorMessage!.isEmpty {
-                            LText("检查更新失败")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.red)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.red.opacity(0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                        } else if model.pendingUpdateVersion != nil || model.hasCachedKimiUpdate {
-                            LText("发现新版本")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.orange.opacity(0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                        } else {
-                            LText("当前最新")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.kimiTextTertiary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.kimiTextPrimary.opacity(0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.kimiCardBackground)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color.kimiTextPrimary.opacity(isHoveredUpdateLog ? 0.06 : 0))
-                        )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .contentShape(Rectangle())
-                .onHover { isHoveredUpdateLog = $0 }
-                .cursor(.pointingHand)
-                .onTapGesture {
-                    if model.pendingUpdateVersion != nil || model.hasCachedKimiUpdate {
-                        showUpdateAlert = true
-                    } else if let url = URL(string: "https://moonshotai.github.io/kimi-code/zh/release-notes/changelog.html") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
             }
 
             // KimiCodeBar 版本行：点击跳转 GitHub Release；检测到新版本时无视设置强制显示
@@ -1409,95 +1331,18 @@ struct KimiMenu: View {
             }
         }
         .background(WindowVisibilityDetector(isVisible: $isMenuVisible))
-        .onAppear {
-            model.checkCachedKimiUpdate()
-            if model.pendingUpdateVersion != nil {
-                showUpdateAlert = true
-            }
-            Task {
-                await model.loadKimiVersion()
-                await model.checkForKimiCLIUpdate()
-                // 版本已追平（例如刚在外部更新完 CLI），关闭基于过期状态弹出的更新提示
-                if model.pendingUpdateVersion == nil {
-                    showUpdateAlert = false
-                }
-            }
-        }
         .onChange(of: isMenuVisible) { _, isVisible in
             if isVisible {
-                isKimiServerRestartHintDismissed = false
-                // Kimi Web UI 已临时屏蔽，面板打开不再探测 58627 端口（Kimi Web 未运行时
-                // 会刷大量 Connection refused 日志）。恢复 KimiServerCard 时取消注释即可。
-                // Task { await model.refreshKimiServerState() }
                 // 面板打开立即刷新一次额度（refresh 内部有 isRefreshing 守卫，正在刷新时会自动跳过）
                 model.refresh(showsLoading: false)
                 // 面板打开时探测 App 新版本，只更新状态、不弹窗
                 SparkleUpdater.shared.checkForUpdateInformation()
                 // 面板打开时扫描一次本机消耗量（后台线程，增量扫描开销极低，每次打开都统计保证实时）
                 KimiLocalUsageService.shared.refreshIfNeeded()
-                // 基于缓存快速判断是否需要弹窗
-                model.checkCachedKimiUpdate()
-                if model.pendingUpdateVersion != nil {
-                    showUpdateAlert = true
-                }
-                // 刷新 KimiCode CLI 版本与更新状态
-                Task {
-                    await model.loadKimiVersion()
-                    await model.checkForKimiCLIUpdate()
-                    // 版本已追平（例如刚在外部更新完 CLI），关闭基于过期状态弹出的更新提示
-                    if model.pendingUpdateVersion == nil {
-                        showUpdateAlert = false
-                    }
-                }
             }
         }
-        .popover(isPresented: $showUpdateAlert, arrowEdge: .trailing) {
-            UpdateAlertView(
-                currentVersion: formatKimiVersion(model.kimiVersion),
-                newVersion: model.pendingUpdateVersion ?? languageManager.tr("新版"),
-                onDismiss: {
-                    showUpdateAlert = false
-                    model.pendingUpdateVersion = nil
-                    // 一小时后再次提醒
-                    model.snoozedKimiUpdateUntil = Date().timeIntervalSince1970 + 3600
-                },
-                onInstall: {
-                    showUpdateAlert = false
-                    model.pendingUpdateVersion = nil
-                    Task { await installKimiCLIUpdate() }
-                }
-            )
-        }
-
     }
 
-    private func installKimiCLIUpdate() async {
-        // 呼出 Terminal.app 并执行更新命令，让用户在可视化终端里看到进度
-        dismissMenuBarPanel()
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = [
-            "-e",
-            """
-            tell application "Terminal"
-                activate
-                do script "kimi upgrade"
-            end tell
-            """
-        ]
-        try? task.run()
-    }
-
-}
-
-private func formatKimiVersion(_ version: String) -> String {
-    guard version != LanguageManager.tr("未检测到") else { return LanguageManager.tr("未检测到") }
-    let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
-    let components = trimmed.split(separator: " ", omittingEmptySubsequences: true)
-    if let last = components.last {
-        return String(last)
-    }
-    return version
 }
 
 // MARK: - 未登录遮罩
@@ -3992,206 +3837,6 @@ private struct AccountUnauthorizedHint: View {
     }
 }
 
-// MARK: - Kimi Web 重启提示
-
-struct KimiServerRestartHint: View {
-    let runningVersion: String
-    let installedVersion: String
-    let onRestart: () -> Void
-    let onDismiss: () -> Void
-
-    @State private var isHoveredRestart = false
-    @State private var isHoveredDismiss = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.orange)
-
-            LText("Kimi Web 运行版本 %1$@ 低于已安装版本 %2$@，建议重启服务。", formatKimiVersion(runningVersion), formatKimiVersion(installedVersion))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.kimiTextPrimary)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 8)
-
-            Button(action: onRestart) {
-                LText("立即重启")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isHoveredRestart ? .white : .white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(isHoveredRestart ? Color.orange.opacity(0.85) : Color.orange)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            .buttonStyle(.plain)
-            .cursor(.pointingHand)
-            .onHover { isHoveredRestart = $0 }
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isHoveredDismiss ? .kimiTextPrimary : .kimiTextSecondary)
-                    .frame(width: 22, height: 22)
-                    .background(isHoveredDismiss ? Color.kimiTextPrimary.opacity(0.10) : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            .buttonStyle(.plain)
-            .cursor(.pointingHand)
-            .onHover { isHoveredDismiss = $0 }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-// MARK: - Kimi Web 卡片
-
-struct KimiServerCard: View {
-    let state: KimiServerState
-    let operation: KimiServerOperation
-    let onOpenWeb: () -> Void
-    let onStart: () -> Void
-    let onStop: () -> Void
-    let onRestart: () -> Void
-
-    @StateObject private var languageManager = LanguageManager.shared
-    @State private var isHoveredOpenWeb = false
-    @State private var isHoveredToggle = false
-    @State private var isHoveredRestart = false
-
-    private var isLoading: Bool {
-        operation != .none
-    }
-
-    private var statusColor: Color {
-        switch state.status {
-        case .running:
-            return .green
-        case .stopped, .error:
-            return .red
-        case .unknown:
-            return .kimiTextTertiary
-        }
-    }
-
-    private var statusText: String {
-        switch state.status {
-        case .running:
-            return languageManager.tr("运行中")
-        case .stopped:
-            return languageManager.tr("已停止")
-        case .error:
-            return languageManager.tr("异常")
-        case .unknown:
-            return languageManager.tr("检测中")
-        }
-    }
-
-    private var toggleTitle: String {
-        state.status == .running ? languageManager.tr("停止") : languageManager.tr("启动")
-    }
-
-    private var isRunning: Bool {
-        state.status == .running
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text("Kimi Web")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.kimiTextPrimary)
-
-                Text(statusText)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(statusColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(statusColor.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-            }
-
-            HStack(spacing: 8) {
-                Button(action: onOpenWeb) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "globe")
-                            .font(.system(size: 13, weight: .medium))
-
-                        LText("打开")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .frame(width: 130)
-                    .padding(.vertical, 10)
-                    .foregroundStyle(isLoading || !isRunning ? .kimiTextTertiary : (isHoveredOpenWeb ? .kimiTextPrimary : .kimiTextSecondary))
-                    .background(isHoveredOpenWeb && !(isLoading || !isRunning) ? Color.kimiTextPrimary.opacity(0.10) : Color.kimiTextPrimary.opacity(0.06))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .disabled(isLoading || !isRunning)
-                .cursor(isLoading || !isRunning ? .arrow : .pointingHand)
-                .onHover { isHoveredOpenWeb = $0 }
-
-                serverActionButton(
-                    title: toggleTitle,
-                    isHovered: $isHoveredToggle,
-                    isLoading: operation == (isRunning ? .stopping : .starting),
-                    action: isRunning ? onStop : onStart,
-                    disabled: isLoading
-                )
-
-                serverActionButton(
-                    title: languageManager.tr("重启"),
-                    isHovered: $isHoveredRestart,
-                    isLoading: operation == .restarting,
-                    action: onRestart,
-                    disabled: isLoading
-                )
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.kimiCardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func serverActionButton(
-        title: String,
-        isHovered: Binding<Bool>,
-        isLoading: Bool,
-        action: @escaping () -> Void,
-        disabled: Bool
-    ) -> some View {
-        Button(action: action) {
-            ZStack {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .opacity(isLoading ? 0 : 1)
-
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(.circular)
-                        .scaleEffect(0.6)
-                        .frame(width: 16, height: 16)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .foregroundStyle(disabled ? .kimiTextTertiary : (isHovered.wrappedValue ? .kimiTextPrimary : .kimiTextSecondary))
-            .background(isHovered.wrappedValue && !disabled ? Color.kimiTextPrimary.opacity(0.10) : Color.kimiTextPrimary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .cursor(disabled ? .arrow : .pointingHand)
-        .onHover { isHovered.wrappedValue = $0 }
-    }
-}
-
 // MARK: - 操作按钮
 
 struct ActionButton: View {
@@ -4334,206 +3979,6 @@ struct CommunityButton: View {
     }
 }
 
-// MARK: - 中文更新日志抓取
-
-func fetchLatestKimiVersion() async -> (version: String?, error: String?) {
-    let url = URL(string: "https://moonshotai.github.io/kimi-code/zh/release-notes/changelog.md")!
-
-    // 先尝试 Range 请求，只拿前 4KB 快速解析版本号
-    var rangeRequest = URLRequest(url: url)
-    rangeRequest.setValue("KimiCodeBar/1.0", forHTTPHeaderField: "User-Agent")
-    rangeRequest.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
-    rangeRequest.timeoutInterval = 10
-
-    do {
-        let (data, response) = try await URLSession.shared.data(for: rangeRequest)
-        if let httpResponse = response as? HTTPURLResponse,
-           (httpResponse.statusCode == 200 || httpResponse.statusCode == 206),
-           let text = String(data: data, encoding: .utf8),
-           let version = parseChineseChangelog(text)?.version {
-            return (version, nil)
-        }
-        // Range 请求成功但没能解析出版本号，继续回退到完整请求
-    } catch {
-        // Range 请求失败，继续回退到完整请求
-    }
-
-    // 回退：下载完整日志并解析版本号
-    var fullRequest = URLRequest(url: url)
-    fullRequest.setValue("KimiCodeBar/1.0", forHTTPHeaderField: "User-Agent")
-    fullRequest.timeoutInterval = 20
-
-    do {
-        let (data, response) = try await URLSession.shared.data(for: fullRequest)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-            return (nil, LanguageManager.tr("版本接口返回异常状态码：%@", arguments: ["\(statusCode)"]))
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-            return (nil, LanguageManager.tr("版本接口返回内容无法解析"))
-        }
-        guard let version = parseChineseChangelog(text)?.version else {
-            return (nil, LanguageManager.tr("版本接口返回内容中未找到版本号"))
-        }
-        return (version, nil)
-    } catch {
-        return (nil, LanguageManager.tr("版本接口请求失败：%@", arguments: [error.localizedDescription]))
-    }
-}
-
-func fetchLatestChineseChangelog() async -> (value: (version: String, notes: String)?, error: String?) {
-    let url = URL(string: "https://moonshotai.github.io/kimi-code/zh/release-notes/changelog.md")!
-    var request = URLRequest(url: url)
-    request.setValue("KimiCodeBar/1.0", forHTTPHeaderField: "User-Agent")
-    request.timeoutInterval = 20
-
-    do {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-            return (nil, LanguageManager.tr("日志接口返回异常状态码：%@", arguments: ["\(statusCode)"]))
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-            return (nil, LanguageManager.tr("日志接口返回内容无法解析"))
-        }
-        guard let result = parseChineseChangelog(text) else {
-            return (nil, LanguageManager.tr("日志接口返回内容中未找到版本信息"))
-        }
-        return (result, nil)
-    } catch {
-        return (nil, LanguageManager.tr("日志接口请求失败：%@", arguments: [error.localizedDescription]))
-    }
-}
-
-func parseChineseChangelog(_ text: String) -> (version: String, notes: String)? {
-    let lines = text.components(separatedBy: .newlines)
-
-    // 找到第一个版本标题，例如：## 0.23.5（2026-07-10）
-    var startIndex: Int?
-    var version: String?
-
-    for (i, line) in lines.enumerated() {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("## ") else { continue }
-
-        let content = String(trimmed.dropFirst(3))
-        if let parenRange = content.range(of: "（") {
-            version = String(content[..<parenRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-        } else {
-            version = content
-        }
-        startIndex = i
-        break
-    }
-
-    guard let start = startIndex, let ver = version else { return nil }
-
-    // 收集到下一个 ## 标题之前
-    var endIndex = lines.count
-    for i in (start + 1)..<lines.count {
-        let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("## ") {
-            endIndex = i
-            break
-        }
-    }
-
-    let sectionLines = Array(lines[start..<endIndex])
-
-    var formatted: [String] = []
-    for line in sectionLines {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { continue }
-
-        if trimmed.hasPrefix("## ") {
-            continue // 跳过版本标题
-        } else if trimmed.hasPrefix("### ") {
-            continue // 跳过分类大标题
-        } else if trimmed.hasPrefix("* ") {
-            formatted.append("• " + String(trimmed.dropFirst(2)))
-        } else {
-            formatted.append(trimmed)
-        }
-    }
-
-    return (ver, formatted.joined(separator: "\n"))
-}
-
-func fetchChineseChangelogEntries(maxCount: Int = 10) async -> [(version: String, notes: String)] {
-    let url = URL(string: "https://moonshotai.github.io/kimi-code/zh/release-notes/changelog.md")!
-    var request = URLRequest(url: url)
-    request.setValue("KimiCodeBar/1.0", forHTTPHeaderField: "User-Agent")
-    request.timeoutInterval = 20
-
-    do {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            return []
-        }
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
-        return parseChineseChangelogEntries(text, maxCount: maxCount)
-    } catch {
-        return []
-    }
-}
-
-func parseChineseChangelogEntries(_ text: String, maxCount: Int = 10) -> [(version: String, notes: String)] {
-    let lines = text.components(separatedBy: .newlines)
-
-    // 收集所有 ## 版本标题的位置和版本号
-    var headings: [(index: Int, version: String)] = []
-    for (i, line) in lines.enumerated() {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("## ") else { continue }
-
-        let content = String(trimmed.dropFirst(3))
-        let version: String
-        if let parenRange = content.range(of: "（") {
-            version = String(content[..<parenRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-        } else {
-            version = content
-        }
-        headings.append((i, version))
-    }
-
-    var entries: [(version: String, notes: String)] = []
-    for (idx, heading) in headings.enumerated() {
-        let start = heading.index
-        let end = idx + 1 < headings.count ? headings[idx + 1].index : lines.count
-        let sectionLines = Array(lines[start..<end])
-
-        var formatted: [String] = []
-        for line in sectionLines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
-
-            if trimmed.hasPrefix("## ") {
-                continue // 跳过版本标题
-            } else if trimmed.hasPrefix("### ") {
-                continue // 跳过分类大标题
-            } else if trimmed.hasPrefix("* ") {
-                formatted.append("• " + String(trimmed.dropFirst(2)))
-            } else {
-                formatted.append(trimmed)
-            }
-        }
-
-        let notes = formatted.joined(separator: "\n")
-        entries.append((heading.version, notes))
-        if entries.count >= maxCount { break }
-    }
-
-    return entries
-}
-
-/// 从中文 changelog 中抓取指定版本的 release notes。
-/// 版本号会先做 normalize，因此 "0.28.0" 与 "v0.28.0" 都能匹配。
-func fetchKimiReleaseNotes(forVersion version: String) async -> String? {
-    let normalizedTarget = normalizeVersion(version)
-    let entries = await fetchChineseChangelogEntries(maxCount: 20)
-    return entries.first { normalizeVersion($0.version) == normalizedTarget }?.notes
-}
-
 func normalizeVersion(_ version: String) -> String {
     let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -4621,105 +4066,6 @@ func fetchLatestGitHubRelease(owner: String, repo: String) async -> (version: St
 
 // MARK: - 更新弹窗
 
-struct UpdateAlertView: View {
-    let currentVersion: String
-    let newVersion: String
-    let onDismiss: () -> Void
-    let onInstall: () -> Void
-    @StateObject private var model = KimiCodeBarModel.shared
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // 标题栏
-            LText("新版本的 KimiCode 已经发布")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.kimiTextPrimary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, 16)
-
-            // 内容
-            VStack(alignment: .leading, spacing: 12) {
-                LText("KimiCode %1$@ 可供下载，您现在的版本是 %2$@。要现在下载吗？", newVersion, currentVersion)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.kimiTextSecondary)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("KimiCode \(newVersion)")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.kimiTextPrimary)
-
-                    LText("更新内容")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.kimiTextPrimary)
-
-                    ScrollView {
-                        if model.pendingReleaseNotes == nil || model.pendingReleaseNotes!.isEmpty {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .scaleEffect(0.7)
-                                LText("正在加载更新内容…")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.kimiTextSecondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 20)
-                        } else {
-                            Text(model.pendingReleaseNotes!)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.kimiTextSecondary)
-                                .lineSpacing(4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .frame(maxHeight: 180)
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .background(Color.kimiTextPrimary.opacity(0.06))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
-            .padding(.horizontal, 24)
-
-            Spacer(minLength: 24)
-
-            // 底部按钮
-            HStack(spacing: 12) {
-                Button(action: onDismiss) {
-                    LText("稍后再说")
-                        .frame(minWidth: 80)
-                }
-                .buttonStyle(.bordered)
-                .cursor(.pointingHand)
-
-                Spacer()
-
-                Button(action: onInstall) {
-                    LText("安装更新")
-                        .frame(minWidth: 80)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.kimiBlue)
-                .cursor(.pointingHand)
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 20)
-        }
-        .frame(width: 400)
-        .background(Color.kimiPanelBackground)
-        .onAppear {
-            Task {
-                await model.loadKimiReleaseNotesIfNeeded()
-            }
-        }
-    }
-}
-
-// MARK: - App 自身更新提示
-
 struct AppUpdateAlertView: View {
     let currentVersion: String
     let newVersion: String
@@ -4774,96 +4120,6 @@ struct AppUpdateAlertView: View {
 }
 
 // MARK: - 更新日志气泡
-
-struct UpdateLogView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dismiss) private var dismiss
-    @State private var entries: [(version: String, notes: String)] = []
-    @State private var isLoading = true
-    @State private var isHoveredCloseButton = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // 顶部标题
-            HStack(spacing: 12) {
-                LText("近期更新日志")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.kimiTextPrimary)
-
-                Spacer()
-
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(isHoveredCloseButton ? .kimiTextPrimary : .kimiTextSecondary)
-                        .frame(width: 24, height: 24)
-                        .background(isHoveredCloseButton ? Color.kimiTextPrimary.opacity(0.14) : Color.kimiTextPrimary.opacity(0.08))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .cursor(.pointingHand)
-                .onHover { isHoveredCloseButton = $0 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-
-            // 优雅分割线
-            Divider()
-                .background(Color.kimiTextPrimary.opacity(0.10))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-
-            if isLoading {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, minHeight: 180)
-            } else if entries.isEmpty {
-                LText("暂无更新记录。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.kimiTextSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        ForEach(entries.indices, id: \.self) { index in
-                            let entry = entries[index]
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(entry.version)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.kimiTextPrimary)
-
-                                Text(entry.notes)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.kimiTextSecondary)
-                                    .lineSpacing(3)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                }
-                .frame(maxHeight: 320)
-            }
-
-            Spacer(minLength: 16)
-        }
-        .frame(width: 320)
-        .background(Color.kimiPanelBackground)
-        .onAppear {
-            load()
-        }
-    }
-
-    private func load() {
-        Task {
-            entries = await fetchChineseChangelogEntries(maxCount: 10)
-            isLoading = false
-        }
-    }
-}
-
-// MARK: - 更新错误提示气泡
 
 struct UpdateErrorPopoverView: View {
     let errorMessage: String
@@ -5290,7 +4546,6 @@ struct SettingsCardDivider: View {
 
 enum APISettingField: Hashable {
     case quotaInterval
-    case updateInterval
 }
 
 // MARK: - 设置选项卡片
@@ -5370,7 +4625,6 @@ struct BasicSettingsView: View {
     @StateObject private var languageManager = LanguageManager.shared
 
     @State private var quotaIntervalText = "5"
-    @State private var updateIntervalText = "30"
     @FocusState private var focusedField: APISettingField?
 
     private var launchAtLoginBinding: Binding<Bool> {
@@ -5425,59 +4679,6 @@ struct BasicSettingsView: View {
                     }
                 }
 
-                // KimiCode CLI 检查更新
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SettingsCardRow(
-                            title: languageManager.tr("KimiCode CLI 检查更新"),
-                            subtitle: languageManager.tr("关闭后打开面板和后台都不再检查新版本")
-                        ) {
-                            Toggle("", isOn: $model.enableKimiCLIUpdateCheck)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .cursor(.pointingHand)
-                                .onChange(of: model.enableKimiCLIUpdateCheck) { _, isEnabled in
-                                    if !isEnabled {
-                                        // 关闭时清掉待更新状态，避免残留弹窗/通知
-                                        model.pendingUpdateVersion = nil
-                                        model.snoozedKimiUpdateUntil = 0
-                                    }
-                                    // 重启 Timer：开启时按间隔起 Timer，关闭时 invalidate
-                                    model.restartTimers()
-                                }
-                        }
-
-                        SettingsCardDivider()
-
-                        SettingsCardRow(title: languageManager.tr("检查更新间隔")) {
-                            HStack(spacing: 6) {
-                                TextField("", text: $updateIntervalText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 60)
-                                    .focused($focusedField, equals: .updateInterval)
-                                    .disabled(!model.enableKimiCLIUpdateCheck)
-                                    .onChange(of: updateIntervalText) { _, newValue in
-                                        let filtered = newValue.filter { $0.isNumber }
-                                        if filtered != newValue {
-                                            updateIntervalText = filtered
-                                            return
-                                        }
-                                        if let value = Int(filtered), value >= 1 {
-                                            model.updateCheckInterval = Double(max(10, value))
-                                            model.startUpdateTimer()
-                                        }
-                                    }
-                                    .onSubmit { commitIntervals() }
-
-                                LText("分钟")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.kimiTextSecondary)
-                            }
-                        }
-                        .opacity(model.enableKimiCLIUpdateCheck ? 1.0 : 0.5)
-                    }
-                }
-
                 // 语言
                 SettingsCard {
                     SettingsCardRow(title: languageManager.tr("语言")) {
@@ -5501,7 +4702,6 @@ struct BasicSettingsView: View {
         .background(Color.kimiPanelBackground)
         .onAppear {
             quotaIntervalText = intervalText(from: model.quotaRefreshInterval)
-            updateIntervalText = intervalText(from: model.updateCheckInterval)
             launchAtLoginManager.refresh()
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -5522,12 +4722,9 @@ struct BasicSettingsView: View {
 
     private func commitIntervals() {
         let quota = Int(quotaIntervalText) ?? 3
-        let update = Int(updateIntervalText) ?? 10
         model.quotaRefreshInterval = Double(max(1, quota))
-        model.updateCheckInterval = Double(max(10, update))
         quotaIntervalText = intervalText(from: model.quotaRefreshInterval)
-        updateIntervalText = intervalText(from: model.updateCheckInterval)
-        model.restartTimers()
+        model.startQuotaTimer()
     }
 }
 
@@ -5555,18 +4752,6 @@ struct PanelCustomSettingsView: View {
                             title: languageManager.tr("Kimi Code 本机消耗量卡片")
                         ) {
                             Toggle("", isOn: $model.showLocalUsageCard)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .cursor(.pointingHand)
-                        }
-
-                        SettingsCardDivider()
-
-                        SettingsCardRow(
-                            title: languageManager.tr("KimiCode CLI 版本号"),
-                            subtitle: languageManager.tr("发现新版本时会强制显示")
-                        ) {
-                            Toggle("", isOn: $model.showKimiVersionRow)
                                 .labelsHidden()
                                 .toggleStyle(.switch)
                                 .cursor(.pointingHand)
@@ -6129,28 +5314,6 @@ extension View {
     }
 }
 
-// MARK: - 本地服务状态
-
-enum KimiServerStatus: Equatable {
-    case unknown
-    case running
-    case stopped
-    case error(String)
-}
-
-struct KimiServerState: Equatable {
-    var status: KimiServerStatus = .unknown
-    var version: String = ""
-    var port: Int = 58627
-}
-
-enum KimiServerOperation: Equatable {
-    case none
-    case starting
-    case stopping
-    case restarting
-}
-
 // MARK: - 数据模型
 
 @MainActor
@@ -6158,21 +5321,11 @@ final class KimiCodeBarModel: ObservableObject {
     static let shared = KimiCodeBarModel()
 
     @AppStorage("quotaRefreshInterval") var quotaRefreshInterval: Double = 3
-    @AppStorage("updateCheckInterval") var updateCheckInterval: Double = 10
-    /// 是否启用 KimiCode CLI 更新检查。默认关闭：Kimi Code 已推出官方客户端，
-    /// CLI 更新提醒交由客户端/CLI 自身负责。关闭后：后台 Timer 不启动、面板打开不联网检查、
-    /// 不基于缓存弹窗、不发系统通知；本地版本号读取（loadKimiVersion）不受影响，
-    /// 版本行仍可正常显示当前 CLI 版本号（供用户排查/反馈 issue 时查看）。
-    @AppStorage("enableKimiCLIUpdateCheck") var enableKimiCLIUpdateCheck: Bool = false
     @AppStorage("menuBarDisplayScheme") var menuBarDisplayScheme: MenuBarDisplayScheme = .compact
     @AppStorage("ignoredAppUpdateVersion") var ignoredAppUpdateVersion: String = ""
-    @AppStorage("cachedKimiLatestVersion") var cachedKimiLatestVersion: String = ""
-    @AppStorage("cachedKimiReleaseNotes") var cachedKimiReleaseNotes: String = ""
-    @AppStorage("snoozedKimiUpdateUntil") var snoozedKimiUpdateUntil: Double = 0
 
     // MARK: - 卡片显示（用户控制各卡片是否显示）
     @AppStorage("showLocalUsageCard") var showLocalUsageCard: Bool = true
-    @AppStorage("showKimiVersionRow") var showKimiVersionRow: Bool = false
     @AppStorage("showAppUpdateRow") var showAppUpdateRow: Bool = false
     /// 积分刷新完成后，在各服务商分组内按剩余积分降序排列账号
     @AppStorage("creditsAutoSort") var creditsAutoSort: Bool = true
@@ -6214,9 +5367,6 @@ final class KimiCodeBarModel: ObservableObject {
     let codexService = CodexQuotaService.shared
     /// 每个账号的加载状态（错误隔离：单账号失败不影响其他账号）
     @Published var accountStates: [UUID: KimiAccountState] = [:]
-    /// CLI 活跃账号（与 CLI 凭证文件 token 匹配的账号），用于账号列表「CLI 使用中」标签；
-    /// CLI 轮换 token 后匹配失效，自动回退为 nil
-    @Published var cliActiveAccountID: UUID?
 
     /// 当前主账号（便捷访问）：面板按其 provider 决定渲染哪种卡片
     var primaryAccount: KimiAccount? {
@@ -6230,38 +5380,13 @@ final class KimiCodeBarModel: ObservableObject {
         return accounts.first(where: { $0.id == id })?.oauthToken
     }
 
-    @Published var kimiVersion: String = LanguageManager.tr("检测中…")
-    @Published var isCheckingUpdate: Bool = false
-    @Published var pendingUpdateVersion: String?
-    @Published var pendingReleaseNotes: String?
-    @Published var updateErrorMessage: String?
-
     @Published var pendingAppUpdateVersion: String?
-
-    @Published var kimiServerState = KimiServerState()
-
-    var hasCachedKimiUpdate: Bool {
-        guard !cachedKimiLatestVersion.isEmpty, kimiVersion != LanguageManager.tr("未检测到"), kimiVersion != LanguageManager.tr("检测中…") else { return false }
-        return compareVersions(normalizeVersion(kimiVersion), normalizeVersion(cachedKimiLatestVersion)) == .orderedAscending
-    }
-
-    var kimiServerNeedsRestart: Bool {
-        guard kimiServerState.status == .running,
-              !kimiServerState.version.isEmpty,
-              kimiServerState.version != LanguageManager.tr("未检测到"),
-              !kimiVersion.isEmpty,
-              kimiVersion != LanguageManager.tr("未检测到"),
-              kimiVersion != LanguageManager.tr("检测中…")
-        else { return false }
-        return compareVersions(normalizeVersion(kimiServerState.version), normalizeVersion(kimiVersion)) == .orderedAscending
-    }
 
     private let service = KimiCodeBarQuotaService()
     private let deepseekService = DeepSeekBalanceService()
     private let oauthService = KimiOAuthService()
     private var oauthLoginTask: Task<Void, Never>?
     private var timer: Timer?
-    private var updateTimer: Timer?
     /// 阻止 App Nap 挂起后台额度刷新定时器（不阻止系统睡眠）
     private var backgroundActivity: NSObjectProtocol?
 
@@ -6291,14 +5416,7 @@ final class KimiCodeBarModel: ObservableObject {
             reason: "Periodic quota refresh"
         )
         refresh(showsLoading: false)
-        Task { await loadKimiVersion() }
         startQuotaTimer()
-        startUpdateTimer()
-        // 关闭检查更新时，清掉可能残留的待更新状态，避免启动后弹窗/通知
-        if !enableKimiCLIUpdateCheck {
-            pendingUpdateVersion = nil
-            snoozedKimiUpdateUntil = 0
-        }
         KimiArchiveManager.shared.restartTimer()
     }
 
@@ -6311,27 +5429,6 @@ final class KimiCodeBarModel: ObservableObject {
         t.tolerance = interval * 0.1
         RunLoop.main.add(t, forMode: .common)
         timer = t
-    }
-
-    func startUpdateTimer() {
-        updateTimer?.invalidate()
-        // 关闭检查更新时不起后台 Timer，确保后台不再做任何 CLI 更新检查
-        guard enableKimiCLIUpdateCheck else {
-            updateTimer = nil
-            return
-        }
-        let interval = max(10.0, updateCheckInterval) * 60
-        let t = Timer(timeInterval: interval, repeats: true) { _ in
-            Task { @MainActor in await self.checkForKimiCLIUpdate() }
-        }
-        t.tolerance = interval * 0.1
-        RunLoop.main.add(t, forMode: .common)
-        updateTimer = t
-    }
-
-    func restartTimers() {
-        startQuotaTimer()
-        startUpdateTimer()
     }
 
     /// 拉取额度用量。
@@ -6348,7 +5445,6 @@ final class KimiCodeBarModel: ObservableObject {
         let generation = refreshGeneration
         isRefreshing = true
         refreshStartedAt = Date()
-        refreshCliActiveAccount()
         refreshAllAccounts(showsLoading: showsLoading, generation: generation)
         refreshWorkBuddyAccounts()
         // 「当前账号」探测要解密客户端本地登录态（触发钥匙串授权弹窗），
@@ -7123,25 +6219,6 @@ final class KimiCodeBarModel: ObservableObject {
         }
     }
 
-    // MARK: - CLI 账号切换
-
-    /// 重算 CLI 活跃账号：读 CLI 凭证文件并与账号列表比对 token。
-    /// 账号列表展示「CLI 使用中」标签前调用；CLI 轮换 token 后匹配失效，标签自然消失。
-    func refreshCliActiveAccount() {
-        let token = CliCredentialsService.loadToken()
-        cliActiveAccountID = CliCredentialsService.matchedAccountID(token: token, in: accounts)
-    }
-
-    /// 切换 CLI 活跃账号：把指定账号的 token 原子写入 CLI 凭证文件。
-    /// 仅做这一次性写入，此后 Bar 与 CLI 凭证各自独立、不再同步（见 CONTEXT.md「凭证隔离原则」）。
-    /// 仅支持 OAuth 账号：CLI 凭证格式是 access/refresh token 对，API Key 账号无法写入。
-    func switchCliAccount(to id: UUID) throws {
-        guard let account = accounts.first(where: { $0.id == id }),
-              let token = account.oauthToken else { return }
-        try CliCredentialsService.writeToken(token)
-        refreshCliActiveAccount()
-    }
-
     /// 账号显示名：优先别名，回退「账号 N」（N 为列表中的位置）
     func displayName(for account: KimiAccount) -> String {
         if let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
@@ -7197,10 +6274,7 @@ final class KimiCodeBarModel: ObservableObject {
     func refreshAll() {
         refresh()
         Task {
-            await checkForKimiCLIUpdate()
             await checkForAppUpdate()
-            // Kimi Web UI 已临时屏蔽，手动刷新不再探测 58627 端口。恢复时取消注释即可。
-            // await refreshKimiServerState()
         }
     }
 
@@ -7573,307 +6647,6 @@ final class KimiCodeBarModel: ObservableObject {
         }
     }
 
-    func refreshKimiServerState() async {
-        let state = await detectKimiServerState()
-        await MainActor.run {
-            self.kimiServerState = state
-        }
-    }
-
-    func openKimiWeb() {
-        let port = kimiServerState.port
-        // 使用 --dangerous-bypass-auth 关闭 bearer-token 鉴权，
-        // 直接打开本地地址即可，无需再拼接 #token=xxx。
-        let urlString = "http://127.0.0.1:\(port)/"
-
-        if let url = URL(string: urlString) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    func restartKimiServer() async {
-        await stopKimiServer()
-        await startKimiServer()
-    }
-
-    func startKimiServer() async {
-        // kimi web 是持续运行的前台命令，Kimi 0.28 起不再提供官方后台服务模式。
-        // 通过 Terminal.app 前台运行，让用户直接看到日志与生命周期，避免 launchd 后台环境带来的 WebSocket/流式异常。
-        dismissMenuBarPanel()
-
-        // 若已有实例在跑，避免重复打开 Terminal 造成端口冲突
-        let currentState = await detectKimiServerState()
-        guard currentState.status != .running else {
-            await refreshKimiServerState()
-            return
-        }
-
-        // 使用 .command 文件启动 Terminal，绕过 AppleScript 自动化权限限制，
-        // 修复某些环境下 Terminal 窗口弹出但命令未输入的问题。
-        guard let commandURL = writeKimiWebCommandFile() else { return }
-        NSWorkspace.shared.open(commandURL)
-
-        // 轮询等待 server 起来（最多 10 秒）
-        for _ in 0..<10 {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            let state = await detectKimiServerState()
-            if state.status == .running { break }
-        }
-        await refreshKimiServerState()
-    }
-
-    /// 在 Application Support 目录写入启动脚本并返回其 URL。
-    private func writeKimiWebCommandFile() -> URL? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = appSupport.appendingPathComponent("KimiCodeBar", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let commandURL = dir.appendingPathComponent("start-kimi-web.command")
-        let script = "#!/bin/zsh\nkimi web --no-open --dangerous-bypass-auth\n"
-        try? script.write(to: commandURL, atomically: true, encoding: .utf8)
-
-        var attributes = [FileAttributeKey: Any]()
-        attributes[.posixPermissions] = 0o755
-        try? FileManager.default.setAttributes(attributes, ofItemAtPath: commandURL.path)
-
-        return commandURL
-    }
-
-    func stopKimiServer() async {
-        // 与启动同一机制：写 .command 脚本由 Terminal 执行 pkill。
-        // App 内直接 kill 进程在部分环境下不可靠（与启动时 AppleScript 权限问题同理），
-        // Terminal 的用户会话环境执行 pkill 与启动路径一致。
-        dismissMenuBarPanel()
-
-        // 若服务本来就没在跑，跳过脚本执行，避免无谓弹出 Terminal 窗口
-        let currentState = await detectKimiServerState()
-        guard currentState.status == .running else {
-            await closeKimiWebTerminalWindows()
-            await KimiWebLaunchAgentManager.shared.uninstall()
-            await refreshKimiServerState()
-            return
-        }
-
-        guard let commandURL = writeKimiWebStopCommandFile() else { return }
-        NSWorkspace.shared.open(commandURL)
-
-        // 轮询等待 server 停止（最多 10 秒）
-        for _ in 0..<10 {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            let state = await detectKimiServerState()
-            if state.status != .running { break }
-        }
-
-        // 进程结束后 Terminal 不再提示“终止运行中的进程”，尝试关闭残留窗口（无自动化权限时静默失败，无害）
-        await closeKimiWebTerminalWindows()
-
-        // 清理可能残留的旧 LaunchAgent，避免 KeepAlive 反复拉起进程
-        await KimiWebLaunchAgentManager.shared.uninstall()
-
-        await refreshKimiServerState()
-    }
-
-    /// 在 Application Support 目录写入停止脚本并返回其 URL。
-    private func writeKimiWebStopCommandFile() -> URL? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = appSupport.appendingPathComponent("KimiCodeBar", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let commandURL = dir.appendingPathComponent("stop-kimi-web.command")
-        let script = "#!/bin/zsh\npkill -f 'kimi web'\n"
-        try? script.write(to: commandURL, atomically: true, encoding: .utf8)
-
-        var attributes = [FileAttributeKey: Any]()
-        attributes[.posixPermissions] = 0o755
-        try? FileManager.default.setAttributes(attributes, ofItemAtPath: commandURL.path)
-
-        return commandURL
-    }
-
-    /// 关闭标题包含启动/停止脚本名的 Terminal 标签页/窗口。
-    /// 进程结束后 Terminal 不再提示“终止运行中的进程”，可直接关闭。
-    private func closeKimiWebTerminalWindows() async {
-        await Task.detached(priority: .utility) {
-            let script = """
-            tell application "Terminal"
-                set targetNames to {"start-kimi-web.command", "stop-kimi-web.command"}
-                repeat with w in windows
-                    repeat with t in tabs of w
-                        repeat with targetName in targetNames
-                            if name of t contains targetName then
-                                close t
-                            end if
-                        end repeat
-                    end repeat
-                end repeat
-            end tell
-            """
-            var errorInfo: NSDictionary?
-            guard let appleScript = NSAppleScript(source: script) else { return }
-            appleScript.executeAndReturnError(&errorInfo)
-        }.value
-    }
-
-    private func detectKimiServerState() async -> KimiServerState {
-        // 直接探测本地端口判定运行状态。
-        // Kimi Code 0.28 起 `kimi web ps` 已被移除，不再通过 CLI 判断。
-        let port = 58627
-        guard let version = await fetchKimiServerVersion(port: port) else {
-            return KimiServerState(
-                status: .stopped,
-                version: LanguageManager.tr("未检测到"),
-                port: port
-            )
-        }
-
-        return KimiServerState(
-            status: .running,
-            version: version,
-            port: port
-        )
-    }
-
-    /// 探测本地 Kimi Web 服务，返回 server 版本号；端口不可达（服务未运行）时返回 nil
-    private func fetchKimiServerVersion(port: Int) async -> String? {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/api/v1/meta") else {
-            return nil
-        }
-
-        struct MetaResponse: Decodable {
-            struct MetaData: Decodable {
-                let server_version: String
-            }
-            let code: Int
-            let data: MetaData
-        }
-
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-                return nil
-            }
-            let meta = try JSONDecoder().decode(MetaResponse.self, from: data)
-            let version = meta.data.server_version.trimmingCharacters(in: .whitespacesAndNewlines)
-            return version.isEmpty ? LanguageManager.tr("未检测到") : version
-        } catch {
-            return nil
-        }
-    }
-
-    func loadKimiVersion() async {
-        let version = await detectKimiCLIVersion()
-        await MainActor.run {
-            kimiVersion = version
-        }
-    }
-
-    func checkForKimiCLIUpdate() async {
-        // 关闭检查更新时直接返回（拦联网 + 面板版本行提示；不发系统通知）
-        guard enableKimiCLIUpdateCheck else { return }
-        guard !isCheckingUpdate else { return }
-        await MainActor.run {
-            isCheckingUpdate = true
-        }
-
-        let current = await detectKimiCLIVersion()
-
-        await MainActor.run {
-            kimiVersion = current
-        }
-
-        guard current != LanguageManager.tr("未检测到") else {
-            await MainActor.run {
-                isCheckingUpdate = false
-            }
-            return
-        }
-
-        let (latest, _) = await fetchLatestKimiVersion()
-        guard let latest = latest else {
-            await MainActor.run {
-                isCheckingUpdate = false
-            }
-            return
-        }
-
-        let currentNormalized = normalizeVersion(current)
-        let latestNormalized = normalizeVersion(latest)
-        let hasUpdate = compareVersions(currentNormalized, latestNormalized) == .orderedAscending
-
-        // 检测到有新版本时，按版本号精确抓取对应 release notes，避免缓存与版本不匹配
-        let notes = hasUpdate ? await fetchKimiReleaseNotes(forVersion: latest) : nil
-
-        await MainActor.run {
-            cachedKimiLatestVersion = latest
-            isCheckingUpdate = false
-
-            if hasUpdate {
-                // 如果还在"稍后提醒"的延迟期内，不设置 pendingUpdateVersion，也不发通知
-                let now = Date().timeIntervalSince1970
-                guard now >= snoozedKimiUpdateUntil else {
-                    return
-                }
-
-                // 只有首次发现该版本时才更新待更新状态（不发系统通知，避免打扰用户）
-                if pendingUpdateVersion != latest {
-                    pendingUpdateVersion = latest
-                    cachedKimiReleaseNotes = notes ?? ""
-                    pendingReleaseNotes = notes
-                    snoozedKimiUpdateUntil = 0
-                }
-            } else {
-                // 本地已经是最新版，清空待更新状态和延迟记录
-                pendingUpdateVersion = nil
-                snoozedKimiUpdateUntil = 0
-            }
-        }
-    }
-
-    func checkCachedKimiUpdate() {
-        // 关闭检查更新时不基于缓存弹窗
-        guard enableKimiCLIUpdateCheck else { return }
-        guard !cachedKimiLatestVersion.isEmpty,
-              kimiVersion != LanguageManager.tr("未检测到"), kimiVersion != LanguageManager.tr("检测中…") else { return }
-
-        let currentNormalized = normalizeVersion(kimiVersion)
-        let cachedNormalized = normalizeVersion(cachedKimiLatestVersion)
-
-        guard !currentNormalized.isEmpty, !cachedNormalized.isEmpty else { return }
-
-        if compareVersions(currentNormalized, cachedNormalized) == .orderedAscending {
-            // 如果还在延迟提醒期内，不弹窗
-            let now = Date().timeIntervalSince1970
-            guard now >= snoozedKimiUpdateUntil else { return }
-
-            if pendingUpdateVersion != cachedKimiLatestVersion {
-                pendingUpdateVersion = cachedKimiLatestVersion
-                pendingReleaseNotes = cachedKimiReleaseNotes.isEmpty ? nil : cachedKimiReleaseNotes
-                // 再次弹出时清空延迟记录
-                snoozedKimiUpdateUntil = 0
-            }
-        } else {
-            // 本地已经是最新版，清空待更新状态和延迟记录
-            pendingUpdateVersion = nil
-            snoozedKimiUpdateUntil = 0
-        }
-    }
-
-    func loadKimiReleaseNotesIfNeeded() async {
-        guard pendingReleaseNotes == nil || pendingReleaseNotes!.isEmpty else { return }
-
-        let (changelog, _) = await fetchLatestChineseChangelog()
-        await MainActor.run {
-            if let changelog = changelog {
-                pendingReleaseNotes = changelog.notes
-                cachedKimiReleaseNotes = changelog.notes
-            }
-        }
-    }
-
     func checkForAppUpdate() async {
         guard let latest = await fetchLatestVersionFromAppcast() else { return }
 
@@ -7920,58 +6693,6 @@ final class KimiCodeBarModel: ObservableObject {
             ignoredAppUpdateVersion = version
         }
         pendingAppUpdateVersion = nil
-    }
-
-    private func detectKimiCLIVersion() async -> String {
-        let result = await runKimiCommand(arguments: ["--version"])
-        let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return output.isEmpty || output.contains("No such file") ? LanguageManager.tr("未检测到") : output
-    }
-
-    private func runKimiCommand(arguments: [String]) async -> (output: String, exitCode: Int32) {
-        return await Task.detached(priority: .utility) {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let candidates = [
-                "kimi",
-                "\(home)/.kimi-code/bin/kimi",
-                "\(home)/.kimi/bin/kimi",
-                "/usr/local/bin/kimi",
-                "/opt/homebrew/bin/kimi"
-            ]
-
-            for kimiPath in candidates {
-                let task = Process()
-                task.executableURL = URL(fileURLWithPath: "/bin/bash")
-                let argsString = arguments.map { "\($0)" }.joined(separator: " ")
-                task.arguments = ["-lc", "\(kimiPath) \(argsString)"]
-
-                let pipe = Pipe()
-                task.standardOutput = pipe
-                task.standardError = pipe
-
-                do {
-                    try task.run()
-                    task.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    let output = String(data: data, encoding: .utf8) ?? ""
-                    let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-
-                    if task.terminationStatus == 0 {
-                        return (trimmed, 0)
-                    }
-
-                    let lower = trimmed.lowercased()
-                    if lower.contains("no such file") || lower.contains("command not found") || lower.contains("permission denied") {
-                        continue
-                    }
-
-                    return (trimmed, task.terminationStatus)
-                } catch {
-                    continue
-                }
-            }
-            return ("", -1)
-        }.value
     }
 
     private func errorDescription(_ error: QuotaError) -> String {

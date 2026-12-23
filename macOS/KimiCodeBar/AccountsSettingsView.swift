@@ -21,12 +21,6 @@ struct AccountsSettingsView: View {
     @State private var accountPendingDeletion: KimiAccount?
     @State private var showDeleteConfirm = false
 
-    // CLI 切换确认弹窗状态
-    @State private var cliSwitchTarget: KimiAccount?
-    @State private var cliSwitchWarnings: [String] = []
-    @State private var showCliSwitchConfirm = false
-    @State private var cliSwitchError: String?
-
     // 添加账号：弹窗触发（弹窗内部自管平台选择 / API Key 表单 / 提交状态）
     @State private var showAddAccountSheet = false
 
@@ -75,13 +69,11 @@ struct AccountsSettingsView: View {
             phone: account.phone,
             credential: account.credential,
             isPrimary: account.id == model.primaryAccountID,
-            isCliActive: account.id == model.cliActiveAccountID,
             state: accountState(for: account),
             membershipLevel: model.accountQuotas[account.id]?.membershipLevel,
             reauthorizeDisabled: model.oauthLoginInProgress,
             isVisible: account.isVisible,
             onToggleVisible: { model.setAccountVisible(account.id, isVisible: $0) },
-            onSwitchCli: { requestCliSwitch(account) },
             onRename: {
                 renamingAccount = account
                 renamePhoneText = account.phone ?? ""
@@ -163,7 +155,7 @@ struct AccountsSettingsView: View {
         }
     }
 
-    var body: some View {
+    private var coreContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 // 顶部标题 + 添加账号按钮
@@ -233,38 +225,6 @@ struct AccountsSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color.kimiPanelBackground)
-        .onAppear { model.refreshCliActiveAccount() }
-        .sheet(isPresented: $showAddAccountSheet) {
-            AddAccountSheet(
-                onOAuthStart: {
-                    showAddAccountSheet = false
-                    model.startOAuthLogin()
-                },
-                onDismiss: { showAddAccountSheet = false }
-            )
-            .environmentObject(model)
-        }
-        .alert(LanguageManager.tr("重命名账号"), isPresented: $showRenameAlert) {
-            TextField(LanguageManager.tr("别名"), text: $renameText)
-            if renamingAccount?.supportsPhoneNote == true {
-                TextField(LanguageManager.tr("手机号"), text: $renamePhoneText)
-            }
-            Button(LanguageManager.tr("保存")) {
-                if let account = renamingAccount {
-                    model.renameAccount(account.id, alias: renameText)
-                    if account.supportsPhoneNote {
-                        model.setAccountPhone(account.id, phone: renamePhoneText)
-                    }
-                }
-            }
-            Button(LanguageManager.tr("取消"), role: .cancel) {}
-        } message: {
-            if renamingAccount?.supportsPhoneNote == true {
-                Text(LanguageManager.tr("为该账号设置便于区分的别名和备注手机号，手机号可留空。"))
-            } else {
-                Text(LanguageManager.tr("为该账号设置一个便于区分的别名，留空则恢复默认名称。"))
-            }
-        }
         .alert(LanguageManager.tr("删除账号"), isPresented: $showDeleteConfirm) {
             Button(LanguageManager.tr("删除"), role: .destructive) {
                 if let account = accountPendingDeletion {
@@ -278,31 +238,6 @@ struct AccountsSettingsView: View {
                     "确定删除「%1$@」吗？只会删除 Bar 中保存的授权，不影响对应客户端的登录状态。",
                     arguments: [model.displayName(for: account)]
                 ))
-            }
-        }
-        .alert(LanguageManager.tr("切换 CLI 账号"), isPresented: $showCliSwitchConfirm) {
-            Button(LanguageManager.tr("仍然切换")) {
-                if let account = cliSwitchTarget {
-                    performCliSwitch(account)
-                }
-            }
-            Button(LanguageManager.tr("取消"), role: .cancel) {}
-        } message: {
-            if let account = cliSwitchTarget {
-                Text(LanguageManager.tr(
-                    "将把「%1$@」的凭证写入 Kimi CLI，之后新启动的 CLI 会话将使用该账号。\n\n%2$@",
-                    arguments: [model.displayName(for: account), cliSwitchWarnings.joined(separator: "\n\n")]
-                ))
-            }
-        }
-        .alert(LanguageManager.tr("切换失败"), isPresented: Binding(
-            get: { cliSwitchError != nil },
-            set: { if !$0 { cliSwitchError = nil } }
-        )) {
-            Button(LanguageManager.tr("好"), role: .cancel) {}
-        } message: {
-            if let cliSwitchError {
-                Text(cliSwitchError)
             }
         }
         .alert(LanguageManager.tr("修改 API Key"), isPresented: $showEditKeyAlert) {
@@ -321,50 +256,51 @@ struct AccountsSettingsView: View {
         } message: {
             Text(LanguageManager.tr("输入新的 API Key，验证通过后立即生效。"))
         }
-        .alert(LanguageManager.tr("修改失败"), isPresented: Binding(
-            get: { editKeyError != nil },
-            set: { if !$0 { editKeyError = nil } }
-        )) {
-            Button(LanguageManager.tr("好"), role: .cancel) {}
-        } message: {
-            if let editKeyError {
-                Text(editKeyError)
+    }
+
+    var body: some View {
+        coreContent
+            .sheet(isPresented: $showAddAccountSheet) {
+                AddAccountSheet(
+                    onOAuthStart: {
+                        showAddAccountSheet = false
+                        model.startOAuthLogin()
+                    },
+                    onDismiss: { showAddAccountSheet = false }
+                )
+                .environmentObject(model)
             }
-        }
-    }
-
-    // MARK: CLI 账号切换
-
-    /// 点击「切换账号」：无风险时直接切换；
-    /// CLI 现有凭证未保存到 Bar、或有运行中的 CLI 会话时，先弹确认框。
-    private func requestCliSwitch(_ account: KimiAccount) {
-        var warnings: [String] = []
-
-        let cliToken = CliCredentialsService.loadToken()
-        if cliToken != nil,
-           CliCredentialsService.matchedAccountID(token: cliToken, in: model.accounts) == nil {
-            warnings.append(LanguageManager.tr("CLI 当前登录的账号未保存到 Bar，切换后其凭证将被覆盖，需要重新登录才能恢复。"))
-        }
-
-        if CliCredentialsService.isKimiCliRunning() {
-            warnings.append(LanguageManager.tr("检测到正在运行的 Kimi Code 会话：切换对它们不生效，且它们刷新登录状态时可能覆盖本次切换，建议先退出。"))
-        }
-
-        if warnings.isEmpty {
-            performCliSwitch(account)
-        } else {
-            cliSwitchTarget = account
-            cliSwitchWarnings = warnings
-            showCliSwitchConfirm = true
-        }
-    }
-
-    private func performCliSwitch(_ account: KimiAccount) {
-        do {
-            try model.switchCliAccount(to: account.id)
-        } catch {
-            cliSwitchError = LanguageManager.tr("无法写入 CLI 凭证文件：%@", arguments: [error.localizedDescription])
-        }
+            .alert(LanguageManager.tr("重命名账号"), isPresented: $showRenameAlert) {
+                TextField(LanguageManager.tr("别名"), text: $renameText)
+                if renamingAccount?.supportsPhoneNote == true {
+                    TextField(LanguageManager.tr("手机号"), text: $renamePhoneText)
+                }
+                Button(LanguageManager.tr("保存")) {
+                    if let account = renamingAccount {
+                        model.renameAccount(account.id, alias: renameText)
+                        if account.supportsPhoneNote {
+                            model.setAccountPhone(account.id, phone: renamePhoneText)
+                        }
+                    }
+                }
+                Button(LanguageManager.tr("取消"), role: .cancel) {}
+            } message: {
+                if renamingAccount?.supportsPhoneNote == true {
+                    Text(LanguageManager.tr("为该账号设置便于区分的别名和备注手机号，手机号可留空。"))
+                } else {
+                    Text(LanguageManager.tr("为该账号设置一个便于区分的别名，留空则恢复默认名称。"))
+                }
+            }
+            .alert(LanguageManager.tr("修改失败"), isPresented: Binding(
+                get: { editKeyError != nil },
+                set: { if !$0 { editKeyError = nil } }
+            )) {
+                Button(LanguageManager.tr("好"), role: .cancel) {}
+            } message: {
+                if let editKeyError {
+                    Text(editKeyError)
+                }
+            }
     }
 
     // MARK: 空状态
@@ -1142,13 +1078,11 @@ private struct AccountRow: View {
     let phone: String?
     let credential: AccountCredential
     let isPrimary: Bool
-    let isCliActive: Bool
     let state: KimiAccountState
     let membershipLevel: String?
     let reauthorizeDisabled: Bool
     let isVisible: Bool
     let onToggleVisible: (Bool) -> Void
-    let onSwitchCli: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
     let onReauthorize: () -> Void
@@ -1245,10 +1179,6 @@ private struct AccountRow: View {
                             .truncationMode(.middle)
                     }
 
-                    if isCliActive {
-                        StatusTag(text: languageManager.tr("CLI 使用中"), color: .green)
-                    }
-
                     // 会员等级体系调整期：API Key 渠道取到的等级不可靠，暂只对 OAuth 账号展示
                     if isOAuth, let membershipLevel, !membershipLevel.isEmpty {
                         StatusTag(text: KimiQuota.membershipDisplayName(membershipLevel), color: .purple)
@@ -1315,13 +1245,6 @@ private struct AccountRow: View {
                             action: onEditKey
                         )
                     }
-                } else if isOAuth && provider == .kimi {
-                    AccountActionButton(
-                        title: languageManager.tr("切换账号"),
-                        disabled: isCliActive,
-                        action: onSwitchCli
-                    )
-                    .help(languageManager.tr("将该账号的凭证写入 Kimi CLI，更换 CLI 的登录账号"))
                 }
 
                 AccountActionButton(

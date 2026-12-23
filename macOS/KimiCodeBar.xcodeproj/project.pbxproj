@@ -16,7 +16,6 @@
 		7B1CA15E0000000000F10001 /* MiniMaxService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000F10002 /* MiniMaxService.swift */; };
 		7B1CA15E0000000000F20001 /* AStudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000F20002 /* AStudioService.swift */; };
 		2ACCAAC36EA5468998428B73 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 510792D7AE86479585E4504C /* Assets.xcassets */; };
-		4f9dbf90dffc49ad85242801801d170f /* KimiWebLaunchAgentManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = c68dac1893a64de08b00b18830c9deba /* KimiWebLaunchAgentManager.swift */; };
 		5495A4989471440499609844857244DC /* KimiArchiveManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B0FB687D9C4B9EB604A1EDB57506EC /* KimiArchiveManager.swift */; };
 		71B3F9A2C4D84E5B0F1A6C8D /* KimiOAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4D2C7B1A5F48E3B6D09A21 /* KimiOAuthService.swift */; };
 		7A11B22C33D44E55F660123A /* LanguageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11B22C33D44E55F660123B /* LanguageManager.swift */; };
@@ -24,7 +23,6 @@
 		7A11B22C33D44E55F660125A /* AccountsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11B22C33D44E55F660125B /* AccountsSettingsView.swift */; };
 		7B1CA15E00000000000000000000A1 /* KimiLocalUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E00000000000000000000A2 /* KimiLocalUsage.swift */; };
 		7B1CA15E00000000000000000000B1 /* KimiAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E00000000000000000000B2 /* KimiAccountStore.swift */; };
-		7B1CA15E00000000000000000000C1 /* CliCredentialsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E00000000000000000000C2 /* CliCredentialsService.swift */; };
 		B9C4D489692D416CA7616C08D907965F /* SparkleUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 528728E8E55940FC93765F944AFE050F /* SparkleUpdater.swift */; };
 		C3C950D6204C47819C0011560E684C68 /* ArchiveSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D072D603E59C42A791F3136E0477FE56 /* ArchiveSettingsView.swift */; };
 		7B1CA15E0000000000A00001 /* AntigravityOAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */; };
@@ -56,14 +54,12 @@
 		7A11B22C33D44E55F6610003 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		7B1CA15E00000000000000000000A2 /* KimiLocalUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiLocalUsage.swift; sourceTree = "<group>"; };
 		7B1CA15E00000000000000000000B2 /* KimiAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiAccountStore.swift; sourceTree = "<group>"; };
-		7B1CA15E00000000000000000000C2 /* CliCredentialsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CliCredentialsService.swift; sourceTree = "<group>"; };
 		7D9C37304A73482ABB4CDE4D /* KimiCodeBar.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KimiCodeBar.entitlements; sourceTree = "<group>"; };
 		9E4D2C7B1A5F48E3B6D09A21 /* KimiOAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiOAuthService.swift; sourceTree = "<group>"; };
 		D072D603E59C42A791F3136E0477FE56 /* ArchiveSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveSettingsView.swift; sourceTree = "<group>"; };
 		D44CECE74D174CC298CE6FE7 /* KimiCodeBar Dev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "KimiCodeBar Dev.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		E3B0FB687D9C4B9EB604A1EDB57506EC /* KimiArchiveManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiArchiveManager.swift; sourceTree = "<group>"; };
 		EA0ACF1E9B564B769FE86518 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		c68dac1893a64de08b00b18830c9deba /* KimiWebLaunchAgentManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiWebLaunchAgentManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -120,11 +116,9 @@
 				7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */,
 				7B1CA15E0000000000A00004 /* AntigravityQuotaService.swift */,
 				7B1CA15E0000000000F00002 /* CodexQuotaService.swift */,
-				c68dac1893a64de08b00b18830c9deba /* KimiWebLaunchAgentManager.swift */,
 				02F47923DD8C405BB3237AE1 /* KimiCodeBarQuotaService.swift */,
 				9E4D2C7B1A5F48E3B6D09A21 /* KimiOAuthService.swift */,
 				7B1CA15E00000000000000000000B2 /* KimiAccountStore.swift */,
-				7B1CA15E00000000000000000000C2 /* CliCredentialsService.swift */,
 				E3B0FB687D9C4B9EB604A1EDB57506EC /* KimiArchiveManager.swift */,
 				D072D603E59C42A791F3136E0477FE56 /* ArchiveSettingsView.swift */,
 				7A11B22C33D44E55F660125B /* AccountsSettingsView.swift */,
@@ -224,11 +218,9 @@
 				7B1CA15E0000000000A00003 /* AntigravityQuotaService.swift in Sources */,
 				7B1CA15E0000000000F00001 /* CodexQuotaService.swift in Sources */,
 				0C489D06D649421680AD66D7 /* KimiCodeBarApp.swift in Sources */,
-				4f9dbf90dffc49ad85242801801d170f /* KimiWebLaunchAgentManager.swift in Sources */,
 				FFAC0CE5E70E4F17AAD3B902 /* KimiCodeBarQuotaService.swift in Sources */,
 				71B3F9A2C4D84E5B0F1A6C8D /* KimiOAuthService.swift in Sources */,
 				7B1CA15E00000000000000000000B1 /* KimiAccountStore.swift in Sources */,
-				7B1CA15E00000000000000000000C1 /* CliCredentialsService.swift in Sources */,
 				5495A4989471440499609844857244DC /* KimiArchiveManager.swift in Sources */,
 				C3C950D6204C47819C0011560E684C68 /* ArchiveSettingsView.swift in Sources */,
 				7A11B22C33D44E55F660125A /* AccountsSettingsView.swift in Sources */,
