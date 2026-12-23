@@ -4171,6 +4171,17 @@
         }
       }
     },
+    "月限额": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly"
+          }
+        }
+      }
+    },
     "从本机 Codex 读取": {
       "extractionState": "manual",
       "localizations": {

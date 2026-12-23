@@ -3618,8 +3618,8 @@ private struct CompactMonthlyUsageCard: View {
 
 // MARK: - 多账号配额卡片
 
-/// 多账号：每个账号一张极简紧凑卡片。头部为账号名与标签，下方为 5时 紧凑行 +
-/// 底部月额度专区（后端未返回时不展示）与重置卡数量，多账号时整组高度可控。
+/// 多账号：每个账号一张极简紧凑卡片。头部为账号名与标签，下方为 5时 / 月限额 两行紧凑限额
+/// （月限额后端未返回时不展示）与重置卡数量，多账号时整组高度可控。
 private struct AccountQuotaCard: View {
     let account: KimiAccount
     let isPrimary: Bool
@@ -3705,23 +3705,26 @@ private struct AccountQuotaCard: View {
                         .lineLimit(1)
                 }
 
-                // 多账号统一只展示 5时 + 每月限额（官方已取消周限额，接口下发的空壳 usage 不再作为 7天 展示）；
-                // 月限额放在卡片内部底部的独立专区，用分隔线与上方限额区分，后端未返回时不展示。
-                MinimalQuotaRow(
-                    label: "5时",
-                    reset: quota?.fiveHour.timeUntilReset,
-                    percentage: quota?.fiveHour.percentage,
-                    color: .orange,
-                    isLoading: isLoadingState
-                )
-
-                if let monthly = quota?.monthly {
-                    MinimalMonthlySection(
-                        reset: monthly.timeUntilReset,
-                        percentage: monthly.percentage,
+                // 多账号统一只展示 5时 + 月限额两行同款紧凑限额（官方已取消周限额，
+                // 接口下发的空壳 usage 不再作为 7天 展示；月限额后端未返回时不展示）。
+                VStack(alignment: .leading, spacing: 6) {
+                    MinimalQuotaRow(
+                        label: "5时",
+                        reset: quota?.fiveHour.timeUntilReset,
+                        percentage: quota?.fiveHour.percentage,
+                        color: .orange,
                         isLoading: isLoadingState
                     )
-                    .padding(.top, 2)
+
+                    if let monthly = quota?.monthly {
+                        MinimalQuotaRow(
+                            label: languageManager.tr("月限额"),
+                            reset: monthly.timeUntilReset,
+                            percentage: monthly.percentage,
+                            color: .green,
+                            isLoading: isLoadingState
+                        )
+                    }
                 }
 
                 if account.provider == .kimi {
@@ -3771,12 +3774,16 @@ private struct AccountQuotaCard: View {
 /// 多账号卡片「极简」风格的单行限额：短标签 + 百分比 + 进度条 + 重置时间，全在一行。
 /// 每个元素尺寸收敛到最小：标签 11pt、百分比 13pt、进度条 3pt、重置时间 10pt。
 private struct MinimalQuotaRow: View {
-    /// 短标签，如「7天」「5时」
+    /// 短标签，如「5时」「月限额」
     let label: String
     let reset: String?
     let percentage: Int?
     let color: Color
     let isLoading: Bool
+
+    private var labelWidth: CGFloat {
+        LanguageManager.resolvedLanguage == .zhHans ? 36 : 48
+    }
 
     private var clampedPercentage: Int {
         min(percentage ?? 0, 100)
@@ -3794,11 +3801,12 @@ private struct MinimalQuotaRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // 短标签
+            // 短标签（「5时」与「月限额」统一宽度对齐进度条起点）
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.kimiTextSecondary)
-                .frame(width: 20, alignment: .leading)
+                .lineLimit(1)
+                .frame(width: labelWidth, alignment: .leading)
 
             // 百分比：最小宽度 38pt 保证两行进度条起点对齐，
             // 内容更宽时（如「100%」）自适应撑开，fixedSize 杜绝截断省略号
@@ -3848,91 +3856,9 @@ private struct MinimalQuotaRow: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.kimiTextTertiary)
                 .lineLimit(1)
-                .frame(width: 48, alignment: .trailing)
+                .frame(width: 52, alignment: .trailing)
         }
         .frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - 极简月额度专区
-
-/// 多账号卡片「极简」风格底部的月额度区域：仍在同一张卡片内，
-/// 顶部一条细分隔线与 5时 分区，下方为完整标题 + 百分比 + 重置时间与通栏进度条。
-private struct MinimalMonthlySection: View {
-    let reset: String?
-    let percentage: Int?
-    let isLoading: Bool
-
-    private var clampedPercentage: Int {
-        min(percentage ?? 0, 100)
-    }
-
-    private var compressedReset: String {
-        guard let reset else { return "--" }
-        var s = reset
-        s = s.replacingOccurrences(of: "后重置", with: "")
-        s = s.replacingOccurrences(of: "小时", with: "时")
-        s = s.replacingOccurrences(of: "分钟", with: "分")
-        return s.isEmpty ? reset : s
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Rectangle()
-                .fill(Color.kimiTextPrimary.opacity(0.06))
-                .frame(height: 1)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    LText("每月限额")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.kimiTextSecondary)
-
-                    if !isLoading {
-                        if percentage != nil {
-                            Text("\(clampedPercentage)%")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(.kimiTextPrimary)
-                        } else {
-                            Text("--")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .foregroundStyle(.kimiTextTertiary)
-                        }
-                    } else {
-                        LoadingRing()
-                            .frame(width: 12, height: 12)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Text(compressedReset)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.kimiTextTertiary)
-                        .lineLimit(1)
-                }
-
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .frame(height: 3)
-                            .foregroundStyle(Color.kimiTextPrimary.opacity(0.10))
-
-                        Capsule()
-                            .frame(width: proxy.size.width * CGFloat(clampedPercentage) / 100, height: 3)
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [Color.green, Color.green.opacity(0.55)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                    }
-                }
-                .frame(height: 3)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
