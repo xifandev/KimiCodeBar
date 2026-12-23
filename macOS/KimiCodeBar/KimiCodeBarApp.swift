@@ -251,7 +251,8 @@ struct KimiLabel: View {
                 let scheme: MenuBarDisplayScheme = model.menuBarDisplayScheme == .singleLine ? .singleLine : .compact
                 Image(nsImage: MenuBarTextRenderer.image(
                     scheme: scheme,
-                    weekly: cQuota.weekly?.usedPercent,
+                    secondaryLabel: "7D",
+                    secondaryPercent: cQuota.weekly?.usedPercent,
                     fiveHour: cQuota.session?.usedPercent ?? 0
                 ))
             } else {
@@ -272,7 +273,8 @@ struct KimiLabel: View {
         } else if let quota = model.quota {
             Image(nsImage: MenuBarTextRenderer.image(
                 scheme: model.menuBarDisplayScheme,
-                weekly: quota.weekly?.percentage,
+                secondaryLabel: "月",
+                secondaryPercent: quota.monthly?.percentage,
                 fiveHour: quota.fiveHour.percentage
             ))
         } else {
@@ -321,18 +323,18 @@ enum MenuBarTextRenderer {
     // 模板图只读取 alpha 通道，实际染色由系统按菜单栏明暗外观决定，此处颜色只需保证不透明
     private static let textColor = Color.black
 
-    /// weekly 为 nil 表示新会员体系（月度计费套餐）没有 7 天窗口，7D 行不渲染。
-    /// 菜单栏只展示 7 天与 5 小时，月限额统一不在菜单栏展示。
-    static func image(scheme: MenuBarDisplayScheme, weekly: Int?, fiveHour: Int) -> NSImage {
+    /// Kimi 取消周限额后展示 5H + 月额度（secondaryLabel 传「月」），Codex 保留 7D（secondaryLabel 传「7D」）。
+    /// secondaryPercent 为 nil 时只渲染 5H 部分。
+    static func image(scheme: MenuBarDisplayScheme, secondaryLabel: String, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         switch scheme {
         case .compact:
-            return compactImage(weekly: weekly, fiveHour: fiveHour)
+            return compactImage(secondaryLabel: secondaryLabel, secondaryPercent: secondaryPercent, fiveHour: fiveHour)
         case .kPrefix:
-            return prefixImage(prefix: "K", weekly: weekly, fiveHour: fiveHour)
+            return prefixImage(prefix: "K", secondaryPercent: secondaryPercent, fiveHour: fiveHour)
         case .kimiPrefix:
-            return prefixImage(prefix: "Kimi", weekly: weekly, fiveHour: fiveHour)
+            return prefixImage(prefix: "Kimi", secondaryPercent: secondaryPercent, fiveHour: fiveHour)
         case .singleLine:
-            return singleLineImage(weekly: weekly, fiveHour: fiveHour)
+            return singleLineImage(secondaryPercent: secondaryPercent, fiveHour: fiveHour)
         }
     }
 
@@ -400,22 +402,10 @@ enum MenuBarTextRenderer {
         return render(content)
     }
 
-    /// 原始紧凑样式：48pt 宽，两行 7D/5H。
-    /// 新会员体系没有 7 天窗口（weekly 为 nil）时跳过 7D 行，只渲染 5H。
-    private static func compactImage(weekly: Int?, fiveHour: Int) -> NSImage {
+    /// 原始紧凑样式：48pt 宽，两行 5H / 月（或 7D）。
+    /// secondaryPercent 为 nil 时只渲染 5H 行。
+    private static func compactImage(secondaryLabel: String, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         let content = VStack(alignment: .trailing, spacing: -1) {
-            if let weekly {
-                HStack(spacing: 2) {
-                    Text("7D")
-                        .font(.system(size: 10, weight: .medium, design: .default))
-                        .monospacedDigit()
-                        .frame(width: 16, alignment: .leading)
-                    Text(percentageText(weekly))
-                        .font(percentageFont(for: weekly))
-                        .monospacedDigit()
-                        .frame(width: 30, alignment: .trailing)
-                }
-            }
             HStack(spacing: 2) {
                 Text("5H")
                     .font(.system(size: 10, weight: .medium, design: .default))
@@ -426,6 +416,18 @@ enum MenuBarTextRenderer {
                     .monospacedDigit()
                     .frame(width: 30, alignment: .trailing)
             }
+            if let secondaryPercent {
+                HStack(spacing: 2) {
+                    Text(secondaryLabel)
+                        .font(.system(size: 10, weight: .medium, design: .default))
+                        .monospacedDigit()
+                        .frame(width: 16, alignment: .leading)
+                    Text(percentageText(secondaryPercent))
+                        .font(percentageFont(for: secondaryPercent))
+                        .monospacedDigit()
+                        .frame(width: 30, alignment: .trailing)
+                }
+            }
         }
         .foregroundStyle(textColor)
         .frame(width: 48, height: 20, alignment: .trailing)
@@ -433,9 +435,9 @@ enum MenuBarTextRenderer {
         return render(content)
     }
 
-    /// 前缀样式：K / Kimi 作为左侧大字号前缀，右侧上下两行百分比。
-    /// 新会员体系 weekly 为 nil 时首行跳过。
-    private static func prefixImage(prefix: String, weekly: Int?, fiveHour: Int) -> NSImage {
+    /// 前缀样式：K / Kimi 作为左侧大字号前缀，右侧上下两行百分比（5时 在上，月/7天 在下）。
+    /// secondaryPercent 为 nil 时只渲染 5H 百分比。
+    private static func prefixImage(prefix: String, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         let prefixWidth: CGFloat = prefix == "K" ? 14 : 38
         let percentageWidth: CGFloat = 36
         let totalWidth: CGFloat = prefixWidth + 3 + percentageWidth
@@ -447,16 +449,16 @@ enum MenuBarTextRenderer {
                 .frame(width: prefixWidth, height: 20, alignment: .leading)
 
             VStack(alignment: .trailing, spacing: 0) {
-                if let weekly {
-                    Text(percentageText(weekly))
-                        .font(percentageFont(for: weekly))
-                        .monospacedDigit()
-                        .frame(width: percentageWidth, alignment: .trailing)
-                }
                 Text(percentageText(fiveHour))
                     .font(percentageFont(for: fiveHour))
                     .monospacedDigit()
                     .frame(width: percentageWidth, alignment: .trailing)
+                if let secondaryPercent {
+                    Text(percentageText(secondaryPercent))
+                        .font(percentageFont(for: secondaryPercent))
+                        .monospacedDigit()
+                        .frame(width: percentageWidth, alignment: .trailing)
+                }
             }
         }
         .foregroundStyle(textColor)
@@ -465,21 +467,21 @@ enum MenuBarTextRenderer {
         return render(content)
     }
 
-    /// 单行样式：Kimi 84% · 6%（新会员体系无 7 天窗口时从 5h 开始）
-    private static func singleLineImage(weekly: Int?, fiveHour: Int) -> NSImage {
+    /// 单行样式：Kimi 6% · 52%（5时 在前，月/7天 在后；secondaryPercent 为 nil 时只显示 5时）
+    private static func singleLineImage(secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         let content = HStack(spacing: 4) {
             Text("Kimi")
                 .font(.system(size: 12, weight: .bold, design: .default))
-            if let weekly {
-                Text(percentageText(weekly))
-                    .font(.system(size: 12, weight: .medium, design: .default))
-                    .monospacedDigit()
-                Text("·")
-                    .font(.system(size: 12, weight: .medium))
-            }
             Text(percentageText(fiveHour))
                 .font(.system(size: 12, weight: .medium, design: .default))
                 .monospacedDigit()
+            if let secondaryPercent {
+                Text("·")
+                    .font(.system(size: 12, weight: .medium))
+                Text(percentageText(secondaryPercent))
+                    .font(.system(size: 12, weight: .medium, design: .default))
+                    .monospacedDigit()
+            }
         }
         .foregroundStyle(textColor)
         .frame(height: 20)
@@ -5841,7 +5843,8 @@ struct PanelCustomSettingsView: View {
                             if let quota = model.quota {
                                 Image(nsImage: MenuBarTextRenderer.image(
                                     scheme: model.menuBarDisplayScheme,
-                                    weekly: quota.weekly?.percentage,
+                                    secondaryLabel: "月",
+                                    secondaryPercent: quota.monthly?.percentage,
                                     fiveHour: quota.fiveHour.percentage
                                 ))
                                 .foregroundStyle(.white)
@@ -7203,8 +7206,8 @@ final class KimiCodeBarModel: ObservableObject {
         case .kimi:
             if let primaryQuota = accountQuotas[primaryID] {
                 quota = primaryQuota
-                if let weekly = primaryQuota.weekly {
-                    text = LanguageManager.tr("周 %1$d%% · 5h %2$d%%", arguments: [weekly.percentage, primaryQuota.fiveHour.percentage])
+                if let monthly = primaryQuota.monthly {
+                    text = LanguageManager.tr("30d %1$d%% · 5h %2$d%%", arguments: [monthly.percentage, primaryQuota.fiveHour.percentage])
                 } else {
                     text = LanguageManager.tr("5h %d%%", arguments: [primaryQuota.fiveHour.percentage])
                 }
