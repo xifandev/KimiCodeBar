@@ -4136,10 +4136,16 @@ private struct AccountQuotaCard: View {
                                 alignment: .leading
                             )
 
-                        Text("\(quota?.resetCardCount ?? 0)")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.kimiTextPrimary)
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text("\(quota?.resetCardCount ?? 0)")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.kimiTextPrimary)
+                            LText("张")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.kimiTextSecondary)
+                        }
+                        .fixedSize()
 
                         Spacer(minLength: 0)
                     }
