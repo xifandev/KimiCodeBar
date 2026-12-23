@@ -3705,11 +3705,11 @@ private struct AccountQuotaCard: View {
                         .lineLimit(1)
                 }
 
-                // 多账号统一只展示 5时 + 月限额两行同款紧凑限额（官方已取消周限额，
+                // 多账号统一只展示 5小时限额 + 每月限额两行同款紧凑限额（官方已取消周限额，
                 // 接口下发的空壳 usage 不再作为 7天 展示；月限额后端未返回时不展示）。
                 VStack(alignment: .leading, spacing: 6) {
                     MinimalQuotaRow(
-                        label: "5时",
+                        label: languageManager.tr("5小时限额"),
                         reset: quota?.fiveHour.timeUntilReset,
                         percentage: quota?.fiveHour.percentage,
                         color: .orange,
@@ -3718,7 +3718,7 @@ private struct AccountQuotaCard: View {
 
                     if let monthly = quota?.monthly {
                         MinimalQuotaRow(
-                            label: languageManager.tr("月限额"),
+                            label: languageManager.tr("每月限额"),
                             reset: monthly.timeUntilReset,
                             percentage: monthly.percentage,
                             color: .green,
@@ -3782,7 +3782,7 @@ private struct MinimalQuotaRow: View {
     let isLoading: Bool
 
     private var labelWidth: CGFloat {
-        LanguageManager.resolvedLanguage == .zhHans ? 36 : 48
+        LanguageManager.resolvedLanguage == .zhHans ? 54 : 74
     }
 
     private var clampedPercentage: Int {
@@ -5667,13 +5667,29 @@ struct BasicSettingsView: View {
 
 // MARK: - 外观
 
-/// 设置窗口「外观样式」页：卡片显示开关、外观主题、菜单栏样式。
+/// 设置窗口「外观样式」页：卡片显示开关、单账号样式预览、外观主题、菜单栏样式。
 struct PanelCustomSettingsView: View {
     @StateObject private var themeManager = ThemeManager.shared
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
 
     @State private var isHoveredRepoLink = false
+    @State private var previewAccountID: UUID?
+
+    private var kimiAccounts: [KimiAccount] {
+        model.accounts.filter { $0.provider == .kimi }
+    }
+
+    /// 默认预览主账号（主账号非 Kimi 时取第一个 Kimi 账号），仅用于视图渲染，不改动任何账号数据
+    private var selectedPreviewAccount: KimiAccount? {
+        if let previewAccountID, let match = kimiAccounts.first(where: { $0.id == previewAccountID }) {
+            return match
+        }
+        if let primaryID = model.primaryAccountID, let primary = kimiAccounts.first(where: { $0.id == primaryID }) {
+            return primary
+        }
+        return kimiAccounts.first
+    }
 
     var body: some View {
         ScrollView {
@@ -5729,6 +5745,52 @@ struct PanelCustomSettingsView: View {
                                 .toggleStyle(.switch)
                                 .cursor(.pointingHand)
                         }
+                    }
+                }
+
+                // 单账号显示预览：多账号时列表固定为极简卡片，这里可临时用真实数据查看单账号大卡片，
+                // 仅做视图预览，不增删、不隐藏、不切换任何账号。
+                SettingsCard(
+                    title: languageManager.tr("单账号显示预览"),
+                    footerText: languageManager.tr("此处仅临时预览单账号大卡片样式，不会修改或删除任何账号。")
+                ) {
+                    SettingsCardRow(title: languageManager.tr("预览账号")) {
+                        if let selected = selectedPreviewAccount {
+                            Picker("", selection: Binding<UUID>(
+                                get: { selected.id },
+                                set: { previewAccountID = $0 }
+                            )) {
+                                ForEach(kimiAccounts) { account in
+                                    Text(model.displayName(for: account)).tag(account.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 200)
+                            .cursor(.pointingHand)
+                        } else {
+                            Text(languageManager.tr("暂无 Kimi 账号"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.kimiTextTertiary)
+                        }
+                    }
+
+                    if let selected = selectedPreviewAccount {
+                        SettingsCardDivider()
+
+                        // 与菜单栏面板同宽（340pt 含 16pt 内边距），1:1 还原面板内的卡片比例
+                        HStack {
+                            Spacer(minLength: 0)
+                            SingleAccountQuotaCards(account: selected)
+                                .padding(16)
+                                .background(Color.kimiPanelBackground)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .frame(width: 340)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                        .padding(.bottom, 14)
                     }
                 }
 
