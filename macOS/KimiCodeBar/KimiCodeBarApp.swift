@@ -1869,11 +1869,16 @@ struct AccountQuotaListView: View {
     /// 卡包模式：当前展开的服务商（手风琴——同一时刻最多展开一个，nil 为全收起）
     @State private var expandedProvider: AccountProvider?
 
+    /// 面板只展示「是否显示」开启的账号；隐藏全部其他账号、只剩 1 个可见账号时自然呈现单账号大卡片
+    private var visibleAccounts: [KimiAccount] {
+        model.accounts.filter(\.isVisible)
+    }
+
     /// 按服务商分组且保持原有先后顺序：卡包折叠与组摘要依赖此分组
     private var providerSections: [(provider: AccountProvider, accounts: [KimiAccount])] {
         var order: [AccountProvider] = []
         var grouped: [AccountProvider: [KimiAccount]] = [:]
-        for account in model.accounts {
+        for account in visibleAccounts {
             if grouped[account.provider] == nil {
                 order.append(account.provider)
             }
@@ -1884,7 +1889,16 @@ struct AccountQuotaListView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if model.accounts.count <= 1, let account = model.accounts.first {
+            if visibleAccounts.isEmpty {
+                LText("所有账号已隐藏，可在设置-账号管理中开启显示")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.kimiTextSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                    .background(Color.kimiCardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else if visibleAccounts.count <= 1, let account = visibleAccounts.first {
                 if account.provider == .deepseek {
                     DeepSeekBalanceCard(account: account)
                 } else if account.provider == .workbuddy {
@@ -1917,8 +1931,8 @@ struct AccountQuotaListView: View {
                         )
                     } else {
                         ForEach(section.accounts) { account in
-                            if account.provider == .kimi, providerSections.count == 1 {
-                                // 只有 Kimi 一个平台且无多账号时使用单账号大卡片；托管多平台账号时统一走极简卡片
+                            if account.provider == .kimi, visibleAccounts.count == 1 {
+                                // 只有 1 个可见 Kimi 账号时使用单账号大卡片
                                 SingleAccountQuotaCards(account: account)
                             } else {
                                 ProviderAccountCard(account: account)
@@ -5507,29 +5521,13 @@ struct BasicSettingsView: View {
 
 // MARK: - 外观
 
-/// 设置窗口「外观样式」页：卡片显示开关、单账号样式预览、外观主题、菜单栏样式。
+/// 设置窗口「外观样式」页：卡片显示开关、外观主题、菜单栏样式。
 struct PanelCustomSettingsView: View {
     @StateObject private var themeManager = ThemeManager.shared
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
 
     @State private var isHoveredRepoLink = false
-    @State private var previewAccountID: UUID?
-
-    private var kimiAccounts: [KimiAccount] {
-        model.accounts.filter { $0.provider == .kimi }
-    }
-
-    /// 默认预览主账号（主账号非 Kimi 时取第一个 Kimi 账号），仅用于视图渲染，不改动任何账号数据
-    private var selectedPreviewAccount: KimiAccount? {
-        if let previewAccountID, let match = kimiAccounts.first(where: { $0.id == previewAccountID }) {
-            return match
-        }
-        if let primaryID = model.primaryAccountID, let primary = kimiAccounts.first(where: { $0.id == primaryID }) {
-            return primary
-        }
-        return kimiAccounts.first
-    }
 
     var body: some View {
         ScrollView {
@@ -5585,52 +5583,6 @@ struct PanelCustomSettingsView: View {
                                 .toggleStyle(.switch)
                                 .cursor(.pointingHand)
                         }
-                    }
-                }
-
-                // 单账号显示预览：多账号时列表固定为极简卡片，这里可临时用真实数据查看单账号大卡片，
-                // 仅做视图预览，不增删、不隐藏、不切换任何账号。
-                SettingsCard(
-                    title: languageManager.tr("单账号显示预览"),
-                    footerText: languageManager.tr("此处仅临时预览单账号大卡片样式，不会修改或删除任何账号。")
-                ) {
-                    SettingsCardRow(title: languageManager.tr("预览账号")) {
-                        if let selected = selectedPreviewAccount {
-                            Picker("", selection: Binding<UUID>(
-                                get: { selected.id },
-                                set: { previewAccountID = $0 }
-                            )) {
-                                ForEach(kimiAccounts) { account in
-                                    Text(model.displayName(for: account)).tag(account.id)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                            .frame(width: 200)
-                            .cursor(.pointingHand)
-                        } else {
-                            Text(languageManager.tr("暂无 Kimi 账号"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(.kimiTextTertiary)
-                        }
-                    }
-
-                    if let selected = selectedPreviewAccount {
-                        SettingsCardDivider()
-
-                        // 与菜单栏面板同宽（340pt 含 16pt 内边距），1:1 还原面板内的卡片比例
-                        HStack {
-                            Spacer(minLength: 0)
-                            SingleAccountQuotaCards(account: selected)
-                                .padding(16)
-                                .background(Color.kimiPanelBackground)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                .frame(width: 340)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, 14)
                     }
                 }
 
@@ -6909,6 +6861,12 @@ final class KimiCodeBarModel: ObservableObject {
         accountCheckinErrors.removeValue(forKey: id)
         accountWorkBuddySwitchErrors.removeValue(forKey: id)
         syncPrimaryCompat()
+    }
+
+    /// 设置账号是否在主面板显示（隐藏不删除凭证，账号管理页仍保留该账号）
+    func setAccountVisible(_ id: UUID, isVisible: Bool) {
+        KimiAccountStore.shared.setAccountVisible(id: id, isVisible: isVisible)
+        accounts = KimiAccountStore.shared.snapshot.accounts
     }
 
     /// 重命名账号别名；传 nil 或空白字符串表示清除别名（回退显示「账号 N」）

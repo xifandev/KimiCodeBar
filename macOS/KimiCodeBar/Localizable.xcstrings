@@ -4556,46 +4556,46 @@
         }
       }
     },
-    "单账号显示预览": {
+    "显示": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Single-Account Preview"
+            "value": "Show"
           }
         }
       }
     },
-    "此处仅临时预览单账号大卡片样式，不会修改或删除任何账号。": {
+    "已隐藏": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This only previews the single-account card layout and never modifies or removes any account."
+            "value": "Hidden"
           }
         }
       }
     },
-    "预览账号": {
+    "在主面板中显示该账号卡片": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preview Account"
+            "value": "Show this account's card in the main panel"
           }
         }
       }
     },
-    "暂无 Kimi 账号": {
+    "所有账号已隐藏，可在设置-账号管理中开启显示": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No Kimi Accounts"
+            "value": "All accounts are hidden. Enable them in Settings > Accounts."
           }
         }
       }

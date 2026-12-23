@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - 账号设置页
 
-/// 设置窗口「账号管理」页：统一管理全部账号（列表 / 设主 / 重命名 / 删除 / 重新授权 / 添加账号）。
+/// 设置窗口「账号管理」页：统一管理全部账号（列表 / 面板显示开关 / 设主 / 重命名 / 删除 / 重新授权 / 添加账号）。
 /// 添加账号统一走「添加账号」弹窗选择平台。
 /// 数据全部来自 KimiCodeBarModel.shared（统一账号管理数据层）。
 struct AccountsSettingsView: View {
@@ -79,6 +79,8 @@ struct AccountsSettingsView: View {
             state: accountState(for: account),
             membershipLevel: model.accountQuotas[account.id]?.membershipLevel,
             reauthorizeDisabled: model.oauthLoginInProgress,
+            isVisible: account.isVisible,
+            onToggleVisible: { model.setAccountVisible(account.id, isVisible: $0) },
             onSwitchCli: { requestCliSwitch(account) },
             onRename: {
                 renamingAccount = account
@@ -1144,6 +1146,8 @@ private struct AccountRow: View {
     let state: KimiAccountState
     let membershipLevel: String?
     let reauthorizeDisabled: Bool
+    let isVisible: Bool
+    let onToggleVisible: (Bool) -> Void
     let onSwitchCli: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
@@ -1151,6 +1155,7 @@ private struct AccountRow: View {
     let onEditKey: () -> Void
 
     @StateObject private var languageManager = LanguageManager.shared
+    @State private var isHoveredToggle = false
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
     /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
@@ -1212,51 +1217,79 @@ private struct AccountRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            avatar
+            HStack(spacing: 12) {
+                avatar
 
-            // 单行：名称 + 脱敏 Key + 状态标签
-            HStack(spacing: 6) {
-                Text(displayName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.kimiTextPrimary)
-                    .lineLimit(1)
-
-                if provider == .workbuddy || provider == .qoderCN,
-                   let trimmed = phone?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !trimmed.isEmpty {
-                    Text(trimmed)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.kimiTextTertiary)
+                // 单行：名称 + 脱敏 Key + 状态标签
+                HStack(spacing: 6) {
+                    Text(displayName)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.kimiTextPrimary)
                         .lineLimit(1)
-                }
 
-                // API Key 账号：脱敏 Key 紧跟名称后，不支持显隐切换
-                if !isOAuth, let masked = maskedApiKey {
-                    Text(masked)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.kimiTextTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                    if provider == .workbuddy || provider == .qoderCN,
+                       let trimmed = phone?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !trimmed.isEmpty {
+                        Text(trimmed)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.kimiTextTertiary)
+                            .lineLimit(1)
+                    }
 
-                if isCliActive {
-                    StatusTag(text: languageManager.tr("CLI 使用中"), color: .green)
-                }
+                    // API Key 账号：脱敏 Key 紧跟名称后，不支持显隐切换
+                    if !isOAuth, let masked = maskedApiKey {
+                        Text(masked)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.kimiTextTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
 
-                // 会员等级体系调整期：API Key 渠道取到的等级不可靠，暂只对 OAuth 账号展示
-                if isOAuth, let membershipLevel, !membershipLevel.isEmpty {
-                    StatusTag(text: KimiQuota.membershipDisplayName(membershipLevel), color: .purple)
-                }
+                    if isCliActive {
+                        StatusTag(text: languageManager.tr("CLI 使用中"), color: .green)
+                    }
 
-                if case .unauthorized = state {
-                    StatusTag(text: languageManager.tr("登录失效"), color: .red)
+                    // 会员等级体系调整期：API Key 渠道取到的等级不可靠，暂只对 OAuth 账号展示
+                    if isOAuth, let membershipLevel, !membershipLevel.isEmpty {
+                        StatusTag(text: KimiQuota.membershipDisplayName(membershipLevel), color: .purple)
+                    }
+
+                    if case .unauthorized = state {
+                        StatusTag(text: languageManager.tr("登录失效"), color: .red)
+                    }
+
+                    if !isVisible {
+                        StatusTag(text: languageManager.tr("已隐藏"), color: .kimiTextSecondary)
+                    }
                 }
             }
+            .opacity(isVisible ? 1 : 0.55)
 
             Spacer(minLength: 8)
 
-            // 右侧：全部操作按钮
+            // 右侧：显示开关 + 全部操作按钮
             HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(languageManager.tr("显示"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(isHoveredToggle ? Color.kimiTextPrimary : Color.kimiTextSecondary)
+
+                    Toggle("", isOn: Binding(
+                        get: { isVisible },
+                        set: { onToggleVisible($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .cursor(.pointingHand)
+                    .help(languageManager.tr("在主面板中显示该账号卡片"))
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(Color.kimiTextPrimary.opacity(isHoveredToggle ? 0.08 : 0))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .onHover { isHoveredToggle = $0 }
+
                 AccountActionButton(
                     title: languageManager.tr("重命名"),
                     action: onRename

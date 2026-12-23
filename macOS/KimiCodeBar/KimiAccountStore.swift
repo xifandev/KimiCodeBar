@@ -181,6 +181,8 @@ struct KimiAccount: Codable, Equatable, Identifiable {
     var credential: AccountCredential
     /// 账号唯一标识（来自 usages 接口 user 对象，如 id/phone/email；取不到为 nil，仅做尽力去重）
     var accountIdentifier: String?
+    /// 是否在主面板卡片列表中显示（默认 true；隐藏仅影响面板展示，不删凭证、不影响账号管理）
+    var isVisible: Bool = true
 
     /// 是否支持备注手机号（设置页重命名弹窗出现手机号输入框、面板展示复制图标）
     var supportsPhoneNote: Bool {
@@ -234,6 +236,20 @@ struct KimiAccount: Codable, Equatable, Identifiable {
         case provider
         case credential
         case accountIdentifier = "account_identifier"
+        case isVisible
+    }
+}
+
+extension KimiAccount {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        alias = try container.decodeIfPresent(String.self, forKey: .alias)
+        phone = try container.decodeIfPresent(String.self, forKey: .phone)
+        provider = try container.decode(AccountProvider.self, forKey: .provider)
+        credential = try container.decode(AccountCredential.self, forKey: .credential)
+        accountIdentifier = try container.decodeIfPresent(String.self, forKey: .accountIdentifier)
+        isVisible = try container.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
     }
 }
 
@@ -497,6 +513,13 @@ final class KimiAccountStore {
         mutate { format in
             guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
             format.accounts[index].phone = phone
+        }
+    }
+
+    func setAccountVisible(id: UUID, isVisible: Bool) {
+        mutate { format in
+            guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
+            format.accounts[index].isVisible = isVisible
         }
     }
 
