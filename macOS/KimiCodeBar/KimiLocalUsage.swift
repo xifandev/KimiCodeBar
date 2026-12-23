@@ -66,7 +66,12 @@ private let scanDayKeyFormatter: DateFormatter = {
 /// 原则：只读，绝不修改官方任何文件；不触碰 credentials；尊重 KIMI_CODE_HOME。
 /// 策略：增量扫描 — 记录每个文件的字节偏移量，仅读取新增内容；
 /// 状态持久化到 Application Support，重启后从上次位置继续；
-/// 每次面板打开都扫描（增量开销极低），后台线程执行，不阻塞 UI。
+/// 定时刷新、面板打开与手动刷新均会触发扫描，后台线程执行，不阻塞 UI。
+///
+/// 【核心口径：持续累加账本，只增不减】
+/// 本卡展示的是用户尽可能真实的累计 Token 消耗量：已经计入 daysByKey 的历史消耗，
+/// 即使对应会话文件日后被删除/清理，也绝不扣减。清理 offsets 仅用于压缩索引体积，
+/// 严禁顺手删除 daysByKey 中的历史记录；只有文件被截断/重建异常时才允许整体全量重建。
 @MainActor
 final class KimiLocalUsageService: ObservableObject {
     static let shared = KimiLocalUsageService()
@@ -278,7 +283,9 @@ final class KimiLocalUsageService: ObservableObject {
             }
         }
 
-        // 清理已不存在的文件记录，防止 state 无限膨胀
+        // 仅清理已消失文件的「字节偏移索引」，防止 offsets 无限膨胀。
+        // 注意（勿改）：这里刻意不删除 daysByKey 里的历史用量！本机消耗量采用持续累加口径，
+        // 会话文件删除后其已消耗的 Token 仍计入总量，以保持用户累计消耗真实完整。
         for removedKey in Array(state.offsets.keys) where !seenRelPaths.contains(removedKey) {
             state.offsets.removeValue(forKey: removedKey)
         }
