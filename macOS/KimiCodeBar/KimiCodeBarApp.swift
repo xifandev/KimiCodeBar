@@ -3395,7 +3395,8 @@ private struct SingleAccountQuotaCards: View {
                 }
 
                 ResetCardSummaryCard(
-                    account: account,
+                    count: quota?.resetCardCount ?? 0,
+                    nextExpiry: quota?.resetCardNextExpiry,
                     isLoading: isLoadingState
                 )
 
@@ -3411,28 +3412,14 @@ private struct SingleAccountQuotaCards: View {
     }
 }
 
-/// 单账号通栏重置卡卡片：左侧礼物图标徽章 + 标题与可用张数横排，右侧到期提示与「使用」按钮；
-/// 「使用」流程严格对齐官方客户端：eligibility 资格检查 → 官方三条规则二次确认 → POST 核销 → 刷新面板额度。
+/// 单账号通栏重置卡卡片：礼物图标徽章 + 标题与可用张数横排，右侧在有卡时显示到期提示。
+/// 「使用」按钮暂缓开放（每张卡比例不同、规则待官方进一步明确），核销接口与弹层代码保留备用。
 private struct ResetCardSummaryCard: View {
-    let account: KimiAccount
+    let count: Int
+    let nextExpiry: Date?
     let isLoading: Bool
 
-    @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
-    @State private var isHoveredUseButton = false
-    @State private var showUsePopover = false
-
-    private var quota: KimiQuota? {
-        model.accountQuotas[account.id]
-    }
-
-    private var count: Int {
-        quota?.resetCardCount ?? 0
-    }
-
-    private var nextExpiry: Date? {
-        quota?.resetCardNextExpiry
-    }
 
     private var expiryPillText: String? {
         guard count > 0 else { return nil }
@@ -3489,27 +3476,6 @@ private struct ResetCardSummaryCard: View {
                     .clipShape(Capsule())
                     .lineLimit(1)
                     .fixedSize()
-            }
-
-            Button {
-                showUsePopover = true
-            } label: {
-                LText("使用")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.kimiBlue.opacity(isHoveredUseButton ? 0.85 : 1.0))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .cursor(.pointingHand)
-            .onHover { isHoveredUseButton = $0 }
-            .popover(isPresented: $showUsePopover, arrowEdge: .top) {
-                ResetCardUsePopoverView(account: account) {
-                    showUsePopover = false
-                }
             }
         }
         .padding(.horizontal, 12)
