@@ -1333,7 +1333,7 @@ struct KimiMenu: View {
         .background(WindowVisibilityDetector(isVisible: $isMenuVisible))
         .onChange(of: isMenuVisible) { _, isVisible in
             if isVisible {
-                // 面板打开立即刷新一次额度（refresh 内部有 isRefreshing 守卫，正在刷新时会自动跳过）
+                // 面板打开立即触发一次刷新（各平台与账号独立并发，个别任务未完成只跳过其自身）
                 model.refresh(showsLoading: false)
                 // 面板打开时探测 App 新版本，只更新状态、不弹窗
                 SparkleUpdater.shared.checkForUpdateInformation()
@@ -5934,11 +5934,12 @@ final class KimiCodeBarModel: ObservableObject {
     /// 阻止 App Nap 挂起后台额度刷新定时器（不阻止系统睡眠）
     private var backgroundActivity: NSObjectProtocol?
 
-    /// 正在刷新配额时置 true，防止并发 refresh() 调用。
-    /// Kimi 服务端每次刷新都会轮换 refresh_token，两次并发刷新会导致第二次被判定为 unauthorized。
-    private var isRefreshing = false
-    private var refreshStartedAt: Date?
-    private var refreshGeneration = 0
+    /// 各账号独立的额度拉取任务与运行代次 token：某账号未完成时仅跳过该账号本轮，
+    /// 不影响其他账号；旧任务晚到结果不会覆盖新任务。同时避免同一 OAuth token 并发刷新导致服务端轮换冲突。
+    private var accountFetchTasks: [UUID: Task<Void, Never>] = [:]
+    private var accountFetchStartTimes: [UUID: Date] = [:]
+    private var accountFetchRunTokens: [UUID: UUID] = [:]
+    private var manualRefreshAccountIDs: Set<UUID> = []
 
     private var isRefreshingWorkBuddy = false
 
@@ -5975,21 +5976,13 @@ final class KimiCodeBarModel: ObservableObject {
         timer = t
     }
 
-    /// 拉取额度用量。
-    /// - Parameter showsLoading: 是否把 isLoading 置 true 触发 UI loading 态。
-    ///   仅手动点「刷新」按钮时传 true；后台场景（启动、定时器、面板打开、
-    ///   设置窗口 onAppear）一律传 false，避免界面无谓闪烁。
-    /// - Note: 正在刷新时直接跳过，避免并发刷新同一个 refresh_token 导致服务端轮换冲突。
+    /// 触发全部刷新任务（各任务轨道相互独立，单个平台失败或卡顿不影响其他任务）：
+    /// 1. 本机消耗量本地扫描（独立扫描锁）；2. 各网络账号额度（按账号独立并发、返回即写、各自在途守卫）；
+    /// 3. WorkBuddy 积分（独立 isRefreshingWorkBuddy 锁）；4. Qoder / MiniMax / AStudio（各自 Manager 独立锁）。
+    /// - Parameter showsLoading: 是否显示手动刷新 loading 态（后台定时/面板打开传 false，避免闪烁）。
     func refresh(showsLoading: Bool = true) {
         KimiLocalUsageService.shared.refreshIfNeeded()
-        // 防止某个卡死的网络任务让 isRefreshing 永久为 true、后续定时刷新全部被跳过
-        let stale = refreshStartedAt.map { Date().timeIntervalSince($0) > 180 } ?? false
-        guard !isRefreshing || stale else { return }
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        isRefreshing = true
-        refreshStartedAt = Date()
-        refreshAllAccounts(showsLoading: showsLoading, generation: generation)
+        refreshAllAccounts(showsLoading: showsLoading)
         refreshWorkBuddyAccounts()
         // 「当前账号」探测要解密客户端本地登录态（触发钥匙串授权弹窗），
         // 只在用户已托管该服务商账号时才做——否则装了 Qoder 但没添加的
@@ -6102,16 +6095,12 @@ final class KimiCodeBarModel: ObservableObject {
 
     // MARK: - 多账号刷新
 
-    /// 并行刷新全部账号的配额。错误隔离：单账号失败（含登录失效）只标记该账号，
-    /// 不影响其他账号，也不删除任何凭证。完成后把主账号数据同步到兼容属性。
-    func refreshAllAccounts(showsLoading: Bool = true, generation: Int? = nil) {
-        if showsLoading {
-            isLoading = true
-        }
+    /// 刷新各平台网络账号配额（Kimi / DeepSeek / Codex / Antigravity）。错误隔离：单账号失败（含登录失效）
+    /// 只标记该账号、不影响任何其他账号；各账号独立并发拉取，谁的请求先返回就先更新谁的界面，不等待整批完成。
+    func refreshAllAccounts(showsLoading: Bool = true) {
         errorMessage = nil
 
         let store = KimiAccountStore.shared
-        // 同步磁盘最新状态（含其他 Bar 实例的写入）
         store.reload()
         store.ensurePrimaryAccount()
         let snapshot = store.snapshot
@@ -6119,10 +6108,7 @@ final class KimiCodeBarModel: ObservableObject {
         primaryAccountID = snapshot.primaryAccountID
 
         guard !snapshot.accounts.isEmpty else {
-            if showsLoading {
-                isLoading = false
-            }
-            isRefreshing = false
+            if showsLoading { isLoading = false }
             accountQuotas = [:]
             accountBalances = [:]
             accountAntigravityQuotas = [:]
@@ -6136,7 +6122,7 @@ final class KimiCodeBarModel: ObservableObject {
             return
         }
 
-        // 清掉已删除账号的缓存（例如被其他 Bar 实例删除）
+        // 清掉已删除账号的缓存与在途记录
         let validIDs = Set(snapshot.accounts.map(\.id))
         accountQuotas = accountQuotas.filter { validIDs.contains($0.key) }
         accountBalances = accountBalances.filter { validIDs.contains($0.key) }
@@ -6147,166 +6133,181 @@ final class KimiCodeBarModel: ObservableObject {
         accountCheckinDates = accountCheckinDates.filter { validIDs.contains($0.key) }
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
         accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
+        for key in accountFetchTasks.keys where !validIDs.contains(key) {
+            accountFetchTasks[key]?.cancel()
+            accountFetchTasks.removeValue(forKey: key)
+            accountFetchRunTokens.removeValue(forKey: key)
+            accountFetchStartTimes.removeValue(forKey: key)
+            manualRefreshAccountIDs.remove(key)
+        }
 
-        for account in snapshot.accounts
-        where account.provider != .workbuddy && account.provider != .qoderCN
-            && account.provider != .minimaxCode && account.provider != .aStudio {
+        for account in snapshot.accounts {
+            switch account.provider {
+            case .kimi, .deepseek, .antigravity, .codex:
+                break
+            default:
+                continue
+            }
+
+            // 该账号上一轮请求仍在进行且未超时（120 秒）→ 仅跳过该账号本轮，其他账号照常刷新
+            if accountFetchTasks[account.id] != nil {
+                let elapsed = Date().timeIntervalSince(accountFetchStartTimes[account.id] ?? .distantPast)
+                if elapsed < 120 {
+                    if showsLoading {
+                        manualRefreshAccountIDs.insert(account.id)
+                        isLoading = true
+                    }
+                    continue
+                }
+                // 超时卡死任务：取消旧任务并用新代次覆盖，旧任务晚到结果会被代次校验丢弃
+                accountFetchTasks[account.id]?.cancel()
+            }
+
+            let runToken = UUID()
+            accountFetchRunTokens[account.id] = runToken
+            accountFetchStartTimes[account.id] = Date()
             accountStates[account.id] = .loading
-        }
-
-        Task {
-            // result 与 error 均为 nil 表示「登录失效」（resolveAccessToken 返回 nil / Key 无效）
-            var results: [(UUID, AccountFetchResult?, QuotaError?)] = []
-            await withTaskGroup(of: (UUID, AccountFetchResult?, QuotaError?).self) { group in
-                for account in snapshot.accounts {
-                    group.addTask {
-                        switch account.provider {
-                        case .kimi:
-                            // Kimi：OAuth 走 token 刷新链路，API Key 直接当 Bearer token 用
-                            let token: String?
-                            switch account.credential {
-                            case .oauth:
-                                token = await self.resolveAccessToken(for: account.id)
-                            case .apiKey(let key):
-                                token = key
-                            case .workbuddy, .antigravity, .qoderCN, .codex, .minimaxCode, .aStudio:
-                                token = nil
-                            }
-                            guard let accessToken = token else {
-                                return (account.id, nil, nil)
-                            }
-                            switch await self.service.fetchQuota(token: accessToken) {
-                            case .success(let quota):
-                                return (account.id, .kimi(quota), nil)
-                            case .failure(let error):
-                                return (account.id, nil, error)
-                            }
-                        case .deepseek:
-                            // DeepSeek：仅 API Key，无 OAuth
-                            guard case .apiKey(let key) = account.credential else {
-                                return (account.id, nil, nil)
-                            }
-                            switch await self.deepseekService.fetchBalance(apiKey: key) {
-                            case .success(let balance):
-                                return (account.id, .deepseek(balance), nil)
-                            case .failure(let error):
-                                // Key 无效（401/403）按「登录失效」处理，引导用户修改 Key
-                                if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
-                                    return (account.id, nil, nil)
-                                }
-                                return (account.id, nil, error)
-                            }
-                        case .antigravity:
-                            guard let token = await self.resolveAntigravityAccessToken(for: account.id) else {
-                                return (account.id, nil, nil)
-                            }
-                            switch await self.antigravityService.fetchQuota(
-                                accessToken: token,
-                                cachedEmail: account.antigravityCredential?.email,
-                                cachedProjectID: account.antigravityCredential?.projectID
-                            ) {
-                            case .success(let quota):
-                                return (account.id, .antigravity(quota), nil)
-                            case .failure(let error):
-                                if case .httpError(let statusCode, _) = error, statusCode == 401 {
-                                    return (account.id, nil, nil)
-                                }
-                                return (account.id, nil, error)
-                            }
-                        case .codex:
-                            // Codex：每次刷新重读 auth.json——Codex CLI 会自己轮换 token，
-                            // 读文件总能拿到最新登录态，也绝不自己消费 refresh_token。
-                            // 文件缺失或 accountId 变了（CLI 里换成别的 ChatGPT 账号）→ 登录失效。
-                            guard let stored = account.codexCredential,
-                                  let fresh = try? CodexAuthStore.load(),
-                                  fresh.accountId == stored.accountId else {
-                                return (account.id, nil, nil)
-                            }
-                            // CLI 刷新过 token 时顺手回写快照，保持凭证不过期
-                            if fresh != stored {
-                                KimiAccountStore.shared.updateCodexCredential(id: account.id, credential: fresh)
-                            }
-                            switch await self.codexService.fetchUsage(
-                                accessToken: fresh.accessToken,
-                                accountId: fresh.accountId
-                            ) {
-                            case .success(let quota):
-                                return (account.id, .codex(quota), nil)
-                            case .failure(let error):
-                                if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
-                                    return (account.id, nil, nil)
-                                }
-                                return (account.id, nil, error)
-                            }
-                        case .workbuddy, .qoderCN, .minimaxCode, .aStudio:
-                            return (account.id, nil, nil)
-                        }
-                    }
-                }
-                for await item in group {
-                    results.append(item)
-                }
+            if showsLoading {
+                manualRefreshAccountIDs.insert(account.id)
+                isLoading = true
             }
 
-            await MainActor.run {
-                if let generation, generation != self.refreshGeneration { return }
-                for (id, result, error) in results {
-                    if let account = self.accounts.first(where: { $0.id == id }),
-                       account.provider == .workbuddy || account.provider == .qoderCN
-                        || account.provider == .minimaxCode || account.provider == .aStudio {
-                        continue
-                    }
-                    if let result {
-                        switch result {
-                        case .kimi(let quota):
-                            self.accountQuotas[id] = quota
-                        case .deepseek(let balance):
-                            self.accountBalances[id] = balance
-                        case .workbuddy(let credits):
-                            self.accountWorkBuddyCredits[id] = credits
-                        case .antigravity(let quota):
-                            self.accountAntigravityQuotas[id] = quota
-                            if let pid = quota.projectID,
-                               var cred = KimiAccountStore.shared.account(id: id)?.antigravityCredential,
-                               cred.projectID != pid {
-                                cred.projectID = pid
-                                if let plan = quota.planName, !plan.isEmpty {
-                                    cred.planName = plan
-                                }
-                                KimiAccountStore.shared.updateAntigravityCredential(id: id, credential: cred)
-                            }
-                        case .qoderCN:
-                            break // Qoder CN 由 QoderAccountManager 独立刷新
-                        case .codex(let quota):
-                            self.accountCodexQuotas[id] = quota
-                        }
-                        self.accountStates[id] = .loaded
-                    } else if let error {
-                        self.accountStates[id] = .failed(self.errorDescription(error))
-                    } else {
-                        self.accountStates[id] = .unauthorized
-                    }
+            accountFetchTasks[account.id] = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let (result, error) = await self.fetchAccountQuotaResult(account)
+                // 代次不一致说明已被更新的一轮取代（或账号已删除），丢弃旧结果，绝不误清新任务的跟踪记录
+                guard self.accountFetchRunTokens[account.id] == runToken else { return }
+
+                if self.accounts.contains(where: { $0.id == account.id }) {
+                    self.applyFetchResult(accountID: account.id, result: result, error: error)
+                    self.syncPrimaryCompat()
                 }
-                // 同步一次镜像（token 可能已被刷新轮换），并清掉期间被删除账号的缓存
-                let latest = KimiAccountStore.shared.snapshot
-                self.accounts = latest.accounts
-                self.primaryAccountID = latest.primaryAccountID
-                let validIDs = Set(latest.accounts.map(\.id))
-                self.accountQuotas = self.accountQuotas.filter { validIDs.contains($0.key) }
-                self.accountBalances = self.accountBalances.filter { validIDs.contains($0.key) }
-                self.accountAntigravityQuotas = self.accountAntigravityQuotas.filter { validIDs.contains($0.key) }
-                self.accountCodexQuotas = self.accountCodexQuotas.filter { validIDs.contains($0.key) }
-                self.accountStates = self.accountStates.filter { validIDs.contains($0.key) }
-                self.accountWorkBuddyCredits = self.accountWorkBuddyCredits.filter { validIDs.contains($0.key) }
-                self.accountCheckinDates = self.accountCheckinDates.filter { validIDs.contains($0.key) }
-                self.accountCheckinErrors = self.accountCheckinErrors.filter { validIDs.contains($0.key) }
-                if showsLoading {
-                    self.isLoading = false
-                }
-                self.isRefreshing = false
-                self.syncPrimaryCompat()
+                self.accountFetchTasks.removeValue(forKey: account.id)
+                self.accountFetchStartTimes.removeValue(forKey: account.id)
+                self.accountFetchRunTokens.removeValue(forKey: account.id)
+                self.manualRefreshAccountIDs.remove(account.id)
+                self.isLoading = !self.manualRefreshAccountIDs.isEmpty
             }
         }
+
+        isLoading = !manualRefreshAccountIDs.isEmpty
+    }
+
+    private func fetchAccountQuotaResult(_ account: KimiAccount) async -> (AccountFetchResult?, QuotaError?) {
+        switch account.provider {
+        case .kimi:
+            // Kimi：OAuth 走 token 刷新链路，API Key 直接当 Bearer token 用
+            let token: String?
+            switch account.credential {
+            case .oauth:
+                token = await self.resolveAccessToken(for: account.id)
+            case .apiKey(let key):
+                token = key
+            default:
+                token = nil
+            }
+            guard let accessToken = token else { return (nil, nil) }
+            switch await self.service.fetchQuota(token: accessToken) {
+            case .success(let quota):
+                return (.kimi(quota), nil)
+            case .failure(let error):
+                return (nil, error)
+            }
+        case .deepseek:
+            guard case .apiKey(let key) = account.credential else { return (nil, nil) }
+            switch await self.deepseekService.fetchBalance(apiKey: key) {
+            case .success(let balance):
+                return (.deepseek(balance), nil)
+            case .failure(let error):
+                if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
+                    return (nil, nil)
+                }
+                return (nil, error)
+            }
+        case .antigravity:
+            guard let token = await self.resolveAntigravityAccessToken(for: account.id) else { return (nil, nil) }
+            switch await self.antigravityService.fetchQuota(
+                accessToken: token,
+                cachedEmail: account.antigravityCredential?.email,
+                cachedProjectID: account.antigravityCredential?.projectID
+            ) {
+            case .success(let quota):
+                return (.antigravity(quota), nil)
+            case .failure(let error):
+                if case .httpError(let statusCode, _) = error, statusCode == 401 {
+                    return (nil, nil)
+                }
+                return (nil, error)
+            }
+        case .codex:
+            // 每次刷新重读 auth.json——Codex CLI 会自己轮换 token，绝不自己消费 refresh_token
+            guard let stored = account.codexCredential,
+                  let fresh = try? CodexAuthStore.load(),
+                  fresh.accountId == stored.accountId else {
+                return (nil, nil)
+            }
+            if fresh != stored {
+                KimiAccountStore.shared.updateCodexCredential(id: account.id, credential: fresh)
+            }
+            switch await self.codexService.fetchUsage(
+                accessToken: fresh.accessToken,
+                accountId: fresh.accountId
+            ) {
+            case .success(let quota):
+                return (.codex(quota), nil)
+            case .failure(let error):
+                if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
+                    return (nil, nil)
+                }
+                return (nil, error)
+            }
+        default:
+            return (nil, nil)
+        }
+    }
+
+    private func applyFetchResult(accountID id: UUID, result: AccountFetchResult?, error: QuotaError?) {
+        if let result {
+            switch result {
+            case .kimi(let quota):
+                accountQuotas[id] = quota
+            case .deepseek(let balance):
+                accountBalances[id] = balance
+            case .workbuddy(let credits):
+                accountWorkBuddyCredits[id] = credits
+            case .antigravity(let quota):
+                accountAntigravityQuotas[id] = quota
+                if let pid = quota.projectID,
+                   var cred = KimiAccountStore.shared.account(id: id)?.antigravityCredential,
+                   cred.projectID != pid {
+                    cred.projectID = pid
+                    if let plan = quota.planName, !plan.isEmpty {
+                        cred.planName = plan
+                    }
+                    KimiAccountStore.shared.updateAntigravityCredential(id: id, credential: cred)
+                }
+            case .qoderCN:
+                break // Qoder CN 由 QoderAccountManager 独立刷新
+            case .codex(let quota):
+                accountCodexQuotas[id] = quota
+            }
+            accountStates[id] = .loaded
+        } else if let error {
+            accountStates[id] = .failed(errorDescription(error))
+        } else {
+            accountStates[id] = .unauthorized
+        }
+
+        // 同步一次镜像（OAuth token 可能已被轮换刷新），并清掉期间被删除账号的缓存
+        let latest = KimiAccountStore.shared.snapshot
+        accounts = latest.accounts
+        primaryAccountID = latest.primaryAccountID
+        let validIDs = Set(latest.accounts.map(\.id))
+        accountQuotas = accountQuotas.filter { validIDs.contains($0.key) }
+        accountBalances = accountBalances.filter { validIDs.contains($0.key) }
+        accountAntigravityQuotas = accountAntigravityQuotas.filter { validIDs.contains($0.key) }
+        accountCodexQuotas = accountCodexQuotas.filter { validIDs.contains($0.key) }
+        accountStates = accountStates.filter { validIDs.contains($0.key) }
     }
 
     /// 把主账号数据同步到兼容属性（quota / text / errorMessage），
