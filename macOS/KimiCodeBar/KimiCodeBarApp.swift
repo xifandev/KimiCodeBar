@@ -3442,40 +3442,24 @@ private struct ResetCardSummaryCard: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                ZStack {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .fill(Color.kimiBlue.opacity(0.20))
-                        .frame(width: 21, height: 15)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .stroke(Color.kimiBlue, lineWidth: 1.6)
-                        )
-
-                    Rectangle()
-                        .fill(Color.kimiBlue)
-                        .frame(width: 18, height: 2.6)
-                        .offset(y: -4.2)
-
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 8.5, weight: .black))
-                        .foregroundStyle(Color.kimiBlue)
-                        .offset(y: 2.4)
-                }
+                Image(systemName: "giftcard.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.kimiBlue)
             }
             .frame(width: 32, height: 32)
 
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 LText("额度重置卡")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.kimiTextSecondary)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.kimiTextPrimary)
 
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if isLoading {
-                        LoadingRing()
-                            .frame(width: 12, height: 12)
-                    } else {
+                if isLoading {
+                    LoadingRing()
+                        .frame(width: 12, height: 12)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("\(count)")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.kimiTextPrimary)
                         LText("张")
