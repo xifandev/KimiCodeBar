@@ -229,6 +229,7 @@ final class KimiLocalUsageService: ObservableObject {
             // 文件被截断/重建（不应发生但防御性处理）→ 全量重读
             let fromOffset: Int = fileSize < prevOffset ? 0 : prevOffset
 
+            var consumedCount = 0
             autoreleasepool {
                 guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return }
                 defer { try? handle.close() }
@@ -237,8 +238,10 @@ final class KimiLocalUsageService: ObservableObject {
                     try? handle.seek(toOffset: UInt64(fromOffset))
                 }
                 let newData = handle.readDataToEndOfFile()
-                guard !newData.isEmpty,
-                      let text = String(data: newData, encoding: .utf8) else { return }
+                guard let lastNewline = newData.lastIndex(of: 0x0A) else { return }
+                let completeData = Data(newData.prefix(lastNewline + 1))
+                guard let text = String(data: completeData, encoding: .utf8) else { return }
+                consumedCount = lastNewline + 1
 
                 text.enumerateLines { line, _ in
                     guard line.contains("\"usage.record\""),
@@ -270,8 +273,9 @@ final class KimiLocalUsageService: ObservableObject {
                 }
             }
 
-            // 更新偏移量
-            state.offsets[relPath] = fileSize
+            if consumedCount > 0 {
+                state.offsets[relPath] = fromOffset + consumedCount
+            }
         }
 
         // 清理已不存在的文件记录，防止 state 无限膨胀

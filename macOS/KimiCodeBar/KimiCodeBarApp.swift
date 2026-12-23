@@ -6863,6 +6863,7 @@ final class KimiCodeBarModel: ObservableObject {
     ///   设置窗口 onAppear）一律传 false，避免界面无谓闪烁。
     /// - Note: 正在刷新时直接跳过，避免并发刷新同一个 refresh_token 导致服务端轮换冲突。
     func refresh(showsLoading: Bool = true) {
+        KimiLocalUsageService.shared.refreshIfNeeded()
         guard !isRefreshing else { return }
         isRefreshing = true
         refreshCliActiveAccount()
