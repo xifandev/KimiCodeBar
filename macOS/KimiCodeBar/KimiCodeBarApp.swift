@@ -3582,13 +3582,18 @@ private struct AccountQuotaCard: View {
                         LText("重置卡")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.kimiTextSecondary)
-
-                        Spacer(minLength: 8)
+                            .lineLimit(1)
+                            .frame(
+                                width: LanguageManager.resolvedLanguage == .zhHans ? 54 : 74,
+                                alignment: .leading
+                            )
 
                         Text("\(quota?.resetCardCount ?? 0)")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.kimiTextPrimary)
+
+                        Spacer(minLength: 0)
                     }
                     .padding(.top, 2)
                 }
