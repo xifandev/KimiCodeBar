@@ -3442,9 +3442,25 @@ private struct ResetCardSummaryCard: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                Image(systemName: "giftcard.fill")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.kimiBlue)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(Color.kimiBlue.opacity(0.20))
+                        .frame(width: 21, height: 15)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .stroke(Color.kimiBlue, lineWidth: 1.6)
+                        )
+
+                    Rectangle()
+                        .fill(Color.kimiBlue)
+                        .frame(width: 18, height: 2.6)
+                        .offset(y: -4.2)
+
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 8.5, weight: .black))
+                        .foregroundStyle(Color.kimiBlue)
+                        .offset(y: 2.4)
+                }
             }
             .frame(width: 32, height: 32)
 
