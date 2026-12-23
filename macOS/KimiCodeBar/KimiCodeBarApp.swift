@@ -5324,7 +5324,7 @@ struct PanelCustomSettingsView: View {
                         SettingsCardDivider()
 
                         SettingsCardRow(
-                            title: languageManager.tr("自动按积分排序"),
+                            title: languageManager.tr("多账号自动按积分排序"),
                             subtitle: languageManager.tr("积分刷新完成后，按剩余积分从高到低排列账号")
                         ) {
                             Toggle("", isOn: $model.creditsAutoSort)

@@ -692,17 +692,6 @@
         }
       }
     },
-    "自动按积分排序": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-sort by credits"
-          }
-        }
-      }
-    },
     "一个月以后": {
       "extractionState": "stale",
       "localizations": {
@@ -4528,6 +4517,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Preview only — no requests or redemption"
+          }
+        }
+      }
+    },
+    "多账号自动按积分排序": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-account auto-sort by credits"
           }
         }
       }
