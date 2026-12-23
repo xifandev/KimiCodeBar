@@ -137,7 +137,8 @@ final class KimiLocalUsageService: ObservableObject {
         let appSupport = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask
         ).first!
-        let dir = appSupport.appendingPathComponent("KimiCodeBar", isDirectory: true)
+        // 与凭证目录一致按 Bundle 隔离（Dev 为 KimiCodeBarDev），避免 Dev 与正式版共用偏移量互相覆盖漏计/重复计
+        let dir = appSupport.appendingPathComponent(KimiAccountStore.storageDirectoryName, isDirectory: true)
         // 确保目录存在
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("scan-state.json")
@@ -202,32 +203,31 @@ final class KimiLocalUsageService: ObservableObject {
             options: [.skipsHiddenFiles]
         ) else { return ([], [], loadScanState()) }
 
-        // 从磁盘恢复上次状态
-        var state = loadScanState()
-        let calendar = Calendar.current
+        var files: [(url: URL, relPath: String, size: Int)] = []
         var seenRelPaths = Set<String>()
-
         for case let fileURL as URL in enumerator {
             guard fileURL.lastPathComponent == "wire.jsonl",
-                  fileURL.path.contains("/agents/") else { continue }
-
-            // 计算相对于 root 的路径作为状态 key
-            guard let relPath = fileURL.path.relativeTo(root) else { continue }
+                  fileURL.path.contains("/agents/"),
+                  let relPath = fileURL.path.relativeTo(root),
+                  let fileSize = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
             seenRelPaths.insert(relPath)
+            files.append((fileURL, relPath, fileSize))
+        }
 
-            let fileSize: Int
-            if let vals = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-               let s = vals.fileSize {
-                fileSize = s
-            } else { continue }
+        // 从磁盘恢复上次状态；任一文件被截断/重建时清空累计从零全量重建，避免全量重读叠加到旧总量造成重复计数
+        var state = loadScanState()
+        if files.contains(where: { $0.size < (state.offsets[$0.relPath] ?? 0) }) {
+            state = ScanState()
+        }
+        let calendar = Calendar.current
 
+        for (fileURL, relPath, fileSize) in files {
             let prevOffset = state.offsets[relPath] ?? 0
 
             // 文件大小未变 → 跳过，零 IO
             if fileSize == prevOffset { continue }
 
-            // 文件被截断/重建（不应发生但防御性处理）→ 全量重读
-            let fromOffset: Int = fileSize < prevOffset ? 0 : prevOffset
+            let fromOffset = prevOffset
 
             var consumedCount = 0
             autoreleasepool {

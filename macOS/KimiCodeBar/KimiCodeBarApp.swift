@@ -5409,8 +5409,14 @@ struct BasicSettingsView: View {
                                     let filtered = newValue.filter { $0.isNumber }
                                     if filtered != newValue {
                                         quotaIntervalText = filtered
+                                        return
+                                    }
+                                    if let value = Int(filtered), value >= 1 {
+                                        model.quotaRefreshInterval = Double(value)
+                                        model.startQuotaTimer()
                                     }
                                 }
+                                .onSubmit { commitIntervals() }
 
                             LText("分钟")
                                 .font(.system(size: 12))
@@ -5454,8 +5460,14 @@ struct BasicSettingsView: View {
                                         let filtered = newValue.filter { $0.isNumber }
                                         if filtered != newValue {
                                             updateIntervalText = filtered
+                                            return
+                                        }
+                                        if let value = Int(filtered), value >= 1 {
+                                            model.updateCheckInterval = Double(max(10, value))
+                                            model.startUpdateTimer()
                                         }
                                     }
+                                    .onSubmit { commitIntervals() }
 
                                 LText("分钟")
                                     .font(.system(size: 12))
@@ -6250,10 +6262,14 @@ final class KimiCodeBarModel: ObservableObject {
     private var oauthLoginTask: Task<Void, Never>?
     private var timer: Timer?
     private var updateTimer: Timer?
+    /// 阻止 App Nap 挂起后台额度刷新定时器（不阻止系统睡眠）
+    private var backgroundActivity: NSObjectProtocol?
 
     /// 正在刷新配额时置 true，防止并发 refresh() 调用。
     /// Kimi 服务端每次刷新都会轮换 refresh_token，两次并发刷新会导致第二次被判定为 unauthorized。
     private var isRefreshing = false
+    private var refreshStartedAt: Date?
+    private var refreshGeneration = 0
 
     private var isRefreshingWorkBuddy = false
 
@@ -6270,6 +6286,10 @@ final class KimiCodeBarModel: ObservableObject {
         let snapshot = store.snapshot
         accounts = snapshot.accounts
         primaryAccountID = snapshot.primaryAccountID
+        backgroundActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Periodic quota refresh"
+        )
         refresh(showsLoading: false)
         Task { await loadKimiVersion() }
         startQuotaTimer()
@@ -6285,10 +6305,12 @@ final class KimiCodeBarModel: ObservableObject {
     func startQuotaTimer() {
         timer?.invalidate()
         let interval = max(1.0, quotaRefreshInterval) * 60
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+        let t = Timer(timeInterval: interval, repeats: true) { _ in
             Task { @MainActor in self.refresh(showsLoading: false) }
         }
-        timer?.tolerance = interval * 0.1
+        t.tolerance = interval * 0.1
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func startUpdateTimer() {
@@ -6299,10 +6321,12 @@ final class KimiCodeBarModel: ObservableObject {
             return
         }
         let interval = max(10.0, updateCheckInterval) * 60
-        updateTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+        let t = Timer(timeInterval: interval, repeats: true) { _ in
             Task { @MainActor in await self.checkForKimiCLIUpdate() }
         }
-        updateTimer?.tolerance = interval * 0.1
+        t.tolerance = interval * 0.1
+        RunLoop.main.add(t, forMode: .common)
+        updateTimer = t
     }
 
     func restartTimers() {
@@ -6317,10 +6341,15 @@ final class KimiCodeBarModel: ObservableObject {
     /// - Note: 正在刷新时直接跳过，避免并发刷新同一个 refresh_token 导致服务端轮换冲突。
     func refresh(showsLoading: Bool = true) {
         KimiLocalUsageService.shared.refreshIfNeeded()
-        guard !isRefreshing else { return }
+        // 防止某个卡死的网络任务让 isRefreshing 永久为 true、后续定时刷新全部被跳过
+        let stale = refreshStartedAt.map { Date().timeIntervalSince($0) > 180 } ?? false
+        guard !isRefreshing || stale else { return }
+        refreshGeneration += 1
+        let generation = refreshGeneration
         isRefreshing = true
+        refreshStartedAt = Date()
         refreshCliActiveAccount()
-        refreshAllAccounts(showsLoading: showsLoading)
+        refreshAllAccounts(showsLoading: showsLoading, generation: generation)
         refreshWorkBuddyAccounts()
         // 「当前账号」探测要解密客户端本地登录态（触发钥匙串授权弹窗），
         // 只在用户已托管该服务商账号时才做——否则装了 Qoder 但没添加的
@@ -6435,7 +6464,7 @@ final class KimiCodeBarModel: ObservableObject {
 
     /// 并行刷新全部账号的配额。错误隔离：单账号失败（含登录失效）只标记该账号，
     /// 不影响其他账号，也不删除任何凭证。完成后把主账号数据同步到兼容属性。
-    func refreshAllAccounts(showsLoading: Bool = true) {
+    func refreshAllAccounts(showsLoading: Bool = true, generation: Int? = nil) {
         if showsLoading {
             isLoading = true
         }
@@ -6580,6 +6609,7 @@ final class KimiCodeBarModel: ObservableObject {
             }
 
             await MainActor.run {
+                if let generation, generation != self.refreshGeneration { return }
                 for (id, result, error) in results {
                     if let account = self.accounts.first(where: { $0.id == id }),
                        account.provider == .workbuddy || account.provider == .qoderCN
