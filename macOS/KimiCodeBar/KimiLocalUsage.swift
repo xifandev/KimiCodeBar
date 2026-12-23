@@ -314,15 +314,15 @@ final class KimiLocalUsageService: ObservableObject {
 
 // MARK: - 本机消耗量卡片
 
-/// 「本机消耗量」卡片：使用 Token 大数字 + 缓存命中率 + 按天柱状图（悬停出 tooltip）。
-/// 范围三档：累计（默认）/ 今日 / 7天，选择持久化到 localUsageRange。
+/// 「本机消耗量」卡片：使用 Token 大数字 + 缓存命中率 + 图表（悬停出 tooltip）。
+/// 范围三档：累计（柱状图，默认）/ 今日（按小时波浪曲线）/ 7天（按天波浪曲线），选择持久化到 localUsageRange。
 struct LocalUsageCard: View {
     @StateObject private var service = KimiLocalUsageService.shared
     @StateObject private var languageManager = LanguageManager.shared
     @AppStorage("localUsageRange") private var rangeRaw: String = LocalUsageRange.all.rawValue
     @State private var hoveredDay: LocalUsageDay?
     @State private var hoveredSegment: LocalUsageRange?
-    @State private var hoveredHourIndex: Int?
+    @State private var hoveredWaveIndex: Int?
     @State private var shimmerPhase: CGFloat = -1
 
     private let chartHeight: CGFloat = 44
@@ -352,7 +352,7 @@ struct LocalUsageCard: View {
     /// - 累计档：最近 25 个「有记录的天」（按数量而非时间范围，近期用量少时
     ///   也能拉出历史柱子，图表密度稳定），大数字仍按全量累计
     /// - 7天档：固定 7 根柱子（今天往前 6 天），缺失的天补 0 值占位，避免只显示几根
-    /// - 今日档：由 todayWaveChart 处理，不走此处
+    /// - 今日档：由 waveChart 处理，不走此处；7天档取 7 个日用量点给波浪曲线
     private var chartDays: [LocalUsageDay] {
         switch range {
         case .all:
@@ -527,8 +527,8 @@ struct LocalUsageCard: View {
                 .foregroundStyle(.kimiTextTertiary)
                 .frame(maxWidth: .infinity)
                 .frame(height: chartHeight + tooltipZoneHeight)
-        } else if range == .today {
-            todayWaveChart
+        } else if range == .today || range == .week {
+            waveChart
         } else {
             barChart
         }
@@ -568,7 +568,7 @@ struct LocalUsageCard: View {
         GeometryReader { proxy in
             let count = chartDays.count
             let width = proxy.size.width
-            // 7天/今日档：柱子稍宽(24px)+适中间距(8px)居中排列；累计档：撑满槽位
+            // 记录天数较少（≤7 天）时柱子稍宽居中排列；记录较多时撑满槽位
             let isSparse = count <= 7
             let barWidth: CGFloat = 24
             let slotWidth = width / CGFloat(count)
@@ -685,7 +685,7 @@ struct LocalUsageCard: View {
         return CGPoint(x: clampedX, y: tooltipZoneHeight / 2)
     }
 
-    // MARK: 今日波浪曲线（按小时，股市风格面积图）
+    // MARK: 波浪曲线（今日按小时 / 7天按天，股市风格面积图）
 
     /// 今日曲线数据点：0 点到当前小时（未来小时不画）
     private var todayChartPoints: [(hour: Int, tokens: Int)] {
@@ -695,17 +695,25 @@ struct LocalUsageCard: View {
         }
     }
 
-    private var todayWaveChart: some View {
+    /// 波浪曲线各点 Token 数：今日为各小时，7天为近 7 个自然日（缺失天补 0）
+    private var waveTokens: [Int] {
+        if range == .week {
+            return chartDays.map(\.totalTokens)
+        }
+        return todayChartPoints.map(\.tokens)
+    }
+
+    private var waveChart: some View {
         GeometryReader { proxy in
-            let points = todayChartPoints
-            let maxTokens = max(points.map(\.tokens).max() ?? 0, 1)
+            let tokens = waveTokens
+            let maxTokens = max(tokens.max() ?? 0, 1)
             // 曲线绘制区在顶部 tooltip 区之下
             let chartRect = CGRect(x: 0, y: tooltipZoneHeight, width: proxy.size.width, height: chartHeight)
-            let coords = todayCurveCoords(points: points, maxTokens: maxTokens, in: chartRect)
+            let coords = waveCurveCoords(tokens: tokens, maxTokens: maxTokens, in: chartRect)
 
             ZStack(alignment: .topLeading) {
                 // 曲线下方蓝色面积渐变
-                todayAreaPath(coords: coords, in: chartRect)
+                waveAreaPath(coords: coords, in: chartRect)
                     .fill(
                         LinearGradient(
                             colors: [Color.kimiBlue.opacity(0.30), Color.kimiBlue.opacity(0.02)],
@@ -718,7 +726,7 @@ struct LocalUsageCard: View {
                 smoothedLinePath(coords)
                     .stroke(Color.kimiBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
-                if let hovered = hoveredHourIndex, coords.indices.contains(hovered) {
+                if let hovered = hoveredWaveIndex, coords.indices.contains(hovered) {
                     let point = coords[hovered]
                     // 垂直指示线 + 数据点
                     Path { path in
@@ -733,8 +741,8 @@ struct LocalUsageCard: View {
                         .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
                         .position(point)
 
-                    hourTooltipView(hour: points[hovered].hour, tokens: points[hovered].tokens)
-                        .position(hourTooltipPosition(for: hovered, in: proxy.size))
+                    waveTooltipView(index: hovered, tokens: tokens[hovered])
+                        .position(waveTooltipPosition(for: hovered, count: coords.count, in: proxy.size))
                 }
             }
             .contentShape(Rectangle())
@@ -743,9 +751,9 @@ struct LocalUsageCard: View {
                 case .active(let location):
                     guard !coords.isEmpty else { return }
                     let step = proxy.size.width / CGFloat(max(coords.count - 1, 1))
-                    hoveredHourIndex = min(max(Int((location.x / step).rounded()), 0), coords.count - 1)
+                    hoveredWaveIndex = min(max(Int((location.x / step).rounded()), 0), coords.count - 1)
                 case .ended:
-                    hoveredHourIndex = nil
+                    hoveredWaveIndex = nil
                 }
             }
         }
@@ -753,12 +761,12 @@ struct LocalUsageCard: View {
     }
 
     /// 数据点 → 曲线坐标（x 均分，y 按最大值归一，底部对齐）
-    private func todayCurveCoords(points: [(hour: Int, tokens: Int)], maxTokens: Int, in rect: CGRect) -> [CGPoint] {
-        points.enumerated().map { index, point in
-            let x = points.count > 1
-                ? rect.width * CGFloat(index) / CGFloat(points.count - 1)
+    private func waveCurveCoords(tokens: [Int], maxTokens: Int, in rect: CGRect) -> [CGPoint] {
+        tokens.enumerated().map { index, value in
+            let x = tokens.count > 1
+                ? rect.width * CGFloat(index) / CGFloat(tokens.count - 1)
                 : rect.midX
-            let y = rect.maxY - CGFloat(point.tokens) / CGFloat(maxTokens) * rect.height
+            let y = rect.maxY - CGFloat(value) / CGFloat(maxTokens) * rect.height
             return CGPoint(x: x, y: y)
         }
     }
@@ -787,7 +795,7 @@ struct LocalUsageCard: View {
     }
 
     /// 曲线下方闭合区域（面积填充）
-    private func todayAreaPath(coords: [CGPoint], in rect: CGRect) -> Path {
+    private func waveAreaPath(coords: [CGPoint], in rect: CGRect) -> Path {
         var path = smoothedLinePath(coords)
         guard let first = coords.first, let last = coords.last else { return path }
         path.addLine(to: CGPoint(x: last.x, y: rect.maxY))
@@ -796,29 +804,33 @@ struct LocalUsageCard: View {
         return path
     }
 
-    private func hourTooltipView(hour: Int, tokens: Int) -> some View {
-        let formatted = KimiLocalUsageService.formatTokenCount(tokens)
-        return VStack(spacing: 0) {
-            Text(String(format: "%02d:00 · %@%@", hour, formatted.value, formatted.unit))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.kimiTextPrimary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.kimiPanelBackground)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.kimiTextPrimary.opacity(0.15), lineWidth: 0.5)
-                )
+    @ViewBuilder
+    private func waveTooltipView(index: Int, tokens: Int) -> some View {
+        if range == .week, chartDays.indices.contains(index) {
+            tooltipView(for: chartDays[index])
+        } else {
+            let formatted = KimiLocalUsageService.formatTokenCount(tokens)
+            VStack(spacing: 0) {
+                Text(String(format: "%02d:00 · %@%@", index, formatted.value, formatted.unit))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.kimiTextPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.kimiPanelBackground)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.kimiTextPrimary.opacity(0.15), lineWidth: 0.5)
+                    )
 
-            TooltipTriangle()
-                .fill(Color.kimiPanelBackground)
-                .frame(width: 10, height: 5)
+                TooltipTriangle()
+                    .fill(Color.kimiPanelBackground)
+                    .frame(width: 10, height: 5)
+            }
         }
     }
 
-    private func hourTooltipPosition(for index: Int, in size: CGSize) -> CGPoint {
-        let count = todayChartPoints.count
+    private func waveTooltipPosition(for index: Int, count: Int, in size: CGSize) -> CGPoint {
         let centerX = count > 1
             ? size.width * CGFloat(index) / CGFloat(count - 1)
             : size.width / 2
