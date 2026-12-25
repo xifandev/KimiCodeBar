@@ -983,45 +983,45 @@ enum WorkBuddyPoolExporter {
     static func export(accounts: [KimiAccount], credits: [UUID: WorkBuddyCredits], states: [UUID: KimiAccountState]) {
         guard isEnabled else { return }
         let source = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true ? "KimiCodeBarDev" : "KimiCodeBar"
-        var items: [Account] = []
-        for account in accounts {
-            guard let cred = account.workBuddyCredential else { continue }
-            let credit = credits[account.id]
-            let state = states[account.id] ?? .idle
-            let status: String
-            if state == .unauthorized { status = "unauthorized" } else { status = "ok" }
-            let label: String
-            if let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
-                label = alias
-            } else if !cred.nickname.isEmpty {
-                label = cred.nickname
-            } else {
-                label = String(cred.uid.suffix(6))
-            }
-            items.append(Account(
-                id: account.id.uuidString,
-                uid: cred.uid,
-                label: label,
-                nickname: cred.nickname,
-                accessToken: cred.accessToken,
-                domain: cred.domain,
-                tokenExpiresAt: tokenExpiry(cred.accessToken),
-                refreshExpiresAt: tokenExpiry(cred.refreshToken),
-                remainingCredits: credit?.remaining,
-                expiringCredits: credit?.expiringCredits,
-                expiringDate: credit?.expiryDate?.timeIntervalSince1970,
-                tier: credit?.tier.isEmpty == false ? credit?.tier : nil,
-                status: status,
-                lastCheckinDate: cred.lastCheckinDate
-            ))
-        }
-        let snapshot = Snapshot(
-            version: 1,
-            updatedAt: Date().timeIntervalSince1970,
-            source: source,
-            accounts: items
-        )
+        // 账号列表由调用方在主线程读取；组装、JWT 解析、编码与原子写放到后台串行队列，保持顺序且不占主线程。
         writeQueue.async {
+            var items: [Account] = []
+            for account in accounts {
+                guard let cred = account.workBuddyCredential else { continue }
+                let credit = credits[account.id]
+                let state = states[account.id] ?? .idle
+                let status = state == .unauthorized ? "unauthorized" : "ok"
+                let label: String
+                if let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+                    label = alias
+                } else if !cred.nickname.isEmpty {
+                    label = cred.nickname
+                } else {
+                    label = String(cred.uid.suffix(6))
+                }
+                items.append(Account(
+                    id: account.id.uuidString,
+                    uid: cred.uid,
+                    label: label,
+                    nickname: cred.nickname,
+                    accessToken: cred.accessToken,
+                    domain: cred.domain,
+                    tokenExpiresAt: tokenExpiry(cred.accessToken),
+                    refreshExpiresAt: tokenExpiry(cred.refreshToken),
+                    remainingCredits: credit?.remaining,
+                    expiringCredits: credit?.expiringCredits,
+                    expiringDate: credit?.expiryDate?.timeIntervalSince1970,
+                    tier: credit?.tier.isEmpty == false ? credit?.tier : nil,
+                    status: status,
+                    lastCheckinDate: cred.lastCheckinDate
+                ))
+            }
+            let snapshot = Snapshot(
+                version: 1,
+                updatedAt: Date().timeIntervalSince1970,
+                source: source,
+                accounts: items
+            )
             write(snapshot)
         }
     }
