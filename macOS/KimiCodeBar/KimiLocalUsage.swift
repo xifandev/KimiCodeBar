@@ -622,7 +622,6 @@ struct LocalUsageCard: View {
             LText("Kimi Code 本机消耗量")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.kimiTextPrimary)
-                .help(languageManager.tr("统计 Kimi Code 客户端，以及 MiniMax Code 中通过 Kimi Code 接口（api.kimi.com）发起的 Token 消耗"))
 
             Spacer()
 

@@ -1,17 +1,6 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-  "统计 Kimi Code 客户端，以及 MiniMax Code 中通过 Kimi Code 接口（api.kimi.com）发起的 Token 消耗": {
-    "extractionState": "manual",
-    "localizations": {
-      "en": {
-        "stringUnit": {
-          "state": "translated",
-          "value": "Counts Token usage from the Kimi Code app and from MiniMax Code requests to the Kimi Code API (api.kimi.com)"
-        }
-      }
-    }
-  },
   "工作台在用": {
     "extractionState": "manual",
     "localizations": {
