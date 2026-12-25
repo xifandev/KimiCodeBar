@@ -5968,6 +5968,7 @@ final class KimiCodeBarModel: ObservableObject {
             options: [.userInitiatedAllowingIdleSystemSleep],
             reason: "Periodic quota refresh"
         )
+        WorkBuddyPoolExporter.exportFromLiveState(credits: accountWorkBuddyCredits, states: accountStates)
         refresh(showsLoading: false)
         startQuotaTimer()
         KimiArchiveManager.shared.restartTimer()
@@ -6861,7 +6862,10 @@ final class KimiCodeBarModel: ObservableObject {
         startWorkBuddyCheckinChain()
 
         let wbAccounts = accounts.filter { $0.provider == .workbuddy }
-        guard !wbAccounts.isEmpty, !isRefreshingWorkBuddy else { return }
+        guard !wbAccounts.isEmpty, !isRefreshingWorkBuddy else {
+            if wbAccounts.isEmpty { WorkBuddyPoolExporter.exportFromLiveState(credits: accountWorkBuddyCredits, states: accountStates) }
+            return
+        }
         isRefreshingWorkBuddy = true
 
         Task {
@@ -6887,6 +6891,7 @@ final class KimiCodeBarModel: ObservableObject {
                     case .failed(let msg):
                         accountStates[account.id] = .failed(msg)
                     }
+                    WorkBuddyPoolExporter.exportFromLiveState(credits: self.accountWorkBuddyCredits, states: self.accountStates)
                 }
 
                 if account.id != wbAccounts.last?.id {
@@ -6897,6 +6902,7 @@ final class KimiCodeBarModel: ObservableObject {
             await MainActor.run {
                 self.isRefreshingWorkBuddy = false
                 self.applyCreditsAutoSort(for: .workbuddy, succeeded: succeededIDs)
+                WorkBuddyPoolExporter.exportFromLiveState(credits: self.accountWorkBuddyCredits, states: self.accountStates)
             }
         }
     }

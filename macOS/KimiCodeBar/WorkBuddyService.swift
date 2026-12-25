@@ -933,3 +933,133 @@ final class WorkBuddyService {
         return packageName.replacingOccurrences(of: "CodeBuddy", with: "")
     }
 }
+
+/// 向 MacBot 等本机工作台导出只读账号池快照（只含 accessToken，绝不含 refreshToken）。
+/// 快照文件固定路径，Dev 默认开启写入，正式版默认关闭，避免两个实例互相覆盖。
+enum WorkBuddyPoolExporter {
+    struct Snapshot: Codable {
+        let version: Int
+        let updatedAt: Double
+        let source: String
+        let accounts: [Account]
+    }
+
+    struct Account: Codable {
+        let id: String
+        let uid: String
+        let label: String
+        let nickname: String
+        let accessToken: String
+        let domain: String
+        let tokenExpiresAt: Double?
+        let refreshExpiresAt: Double?
+        let remainingCredits: Double?
+        let expiringCredits: Double?
+        let expiringDate: Double?
+        let tier: String?
+        let status: String
+        let lastCheckinDate: String?
+    }
+
+    static let enabledDefaultsKey = "workBuddyPoolExportEnabled"
+    static let sharedFileURL: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        .appendingPathComponent(".kimi-code-bar/workbuddy-pool.json")
+
+    private static let writeQueue = DispatchQueue(label: "com.kimicodebar.workbuddy-pool-export")
+
+    static var isEnabled: Bool {
+        if let value = UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool { return value }
+        return Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+    }
+
+    @MainActor static func exportFromLiveState(credits: [UUID: WorkBuddyCredits], states: [UUID: KimiAccountState]) {
+        guard isEnabled else { return }
+        let accounts = KimiAccountStore.shared.freshAccounts().filter {
+            $0.provider == .workbuddy && $0.workBuddyCredential?.supportsCodeBuddyCLI == true
+        }
+        export(accounts: accounts, credits: credits, states: states)
+    }
+
+    static func export(accounts: [KimiAccount], credits: [UUID: WorkBuddyCredits], states: [UUID: KimiAccountState]) {
+        guard isEnabled else { return }
+        let source = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true ? "KimiCodeBarDev" : "KimiCodeBar"
+        var items: [Account] = []
+        for account in accounts {
+            guard let cred = account.workBuddyCredential else { continue }
+            let credit = credits[account.id]
+            let state = states[account.id] ?? .idle
+            let status: String
+            if state == .unauthorized { status = "unauthorized" } else { status = "ok" }
+            let label: String
+            if let alias = account.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+                label = alias
+            } else if !cred.nickname.isEmpty {
+                label = cred.nickname
+            } else {
+                label = String(cred.uid.suffix(6))
+            }
+            items.append(Account(
+                id: account.id.uuidString,
+                uid: cred.uid,
+                label: label,
+                nickname: cred.nickname,
+                accessToken: cred.accessToken,
+                domain: cred.domain,
+                tokenExpiresAt: tokenExpiry(cred.accessToken),
+                refreshExpiresAt: tokenExpiry(cred.refreshToken),
+                remainingCredits: credit?.remaining,
+                expiringCredits: credit?.expiringCredits,
+                expiringDate: credit?.expiryDate?.timeIntervalSince1970,
+                tier: credit?.tier.isEmpty == false ? credit?.tier : nil,
+                status: status,
+                lastCheckinDate: cred.lastCheckinDate
+            ))
+        }
+        let snapshot = Snapshot(
+            version: 1,
+            updatedAt: Date().timeIntervalSince1970,
+            source: source,
+            accounts: items
+        )
+        writeQueue.async {
+            write(snapshot)
+        }
+    }
+
+    private static func write(_ snapshot: Snapshot) {
+        let url = sharedFileURL
+        let directory = url.deletingLastPathComponent()
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(snapshot)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            let tempURL = directory.appendingPathComponent(".\(url.lastPathComponent).tmp.\(ProcessInfo.processInfo.processIdentifier)")
+            try data.write(to: tempURL, options: .atomic)
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: tempURL)
+            } else {
+                try FileManager.default.moveItem(at: tempURL, to: url)
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+        }
+    }
+
+    private static func tokenExpiry(_ token: String) -> Double? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        var s = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while s.count % 4 != 0 { s.append("=") }
+        guard let data = Data(base64Encoded: s),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = payload["exp"] as? Double else { return nil }
+        return exp
+    }
+}
