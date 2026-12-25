@@ -1266,7 +1266,7 @@ struct KimiMenu: View {
                     panelMaxHeight: panelMaxHeight
                 )
 
-                // 本机消耗量卡片：扫描本地会话记录（wire.jsonl usage.record）得出 Token 消耗。
+                // 本机消耗量卡片：合并 Kimi Code 会话记录（wire.jsonl）与 MiniMax Code 中调用 Kimi Code 接口的记录。
                 // Kimi Code CLI 本身可以调用其他模型（如 DeepSeek），本地会话记录跟当前主账号是哪个平台无关，
                 // 因此切换主账号时不影响此卡片显示与否，只看用户开关 showLocalUsageCard。
                 if model.showLocalUsageCard {

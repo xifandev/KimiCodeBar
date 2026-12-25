@@ -1,8 +1,9 @@
 import SwiftUI
+import SQLite3
 
 // MARK: - 本机消耗量数据模型
 
-/// 某一天的本地 Token 消耗（来自 Kimi Code 本地会话记录 wire.jsonl 的 usage.record 事件）
+/// 某一天的本地 Token 消耗（Kimi Code wire.jsonl 的 usage.record + MiniMax Code 调用 Kimi 的用量记录）
 struct LocalUsageDay: Identifiable {
     var id: Date { date }
     let date: Date          // 当天 0 点（本地时区）
@@ -42,6 +43,8 @@ private struct ScanState: Codable {
     var daysByKey: [String: LocalUsageDayCodable] = [:]
     /// 按小时用量（key = yyyy-MM-dd-HH），仅保留当天，用于「今日」波浪曲线
     var hoursByKey: [String: Int] = [:]
+    /// MiniMax Code local_runtime_token_usage 已处理的最大自增 id（SQLite 主键水位，独立于 JSONL 字节偏移）
+    var miniMaxLastRowID: Int = 0
 }
 
 private struct LocalUsageDayCodable: Codable {
@@ -61,9 +64,9 @@ private let scanDayKeyFormatter: DateFormatter = {
 
 // MARK: - 本机消耗量服务
 
-/// 扫描 Kimi Code 本地会话记录（sessions/<工作目录>/<会话>/agents/*/wire.jsonl），
-/// 聚合 usage.record 事件得出按天 Token 消耗。
-/// 原则：只读，绝不修改官方任何文件；不触碰 credentials；尊重 KIMI_CODE_HOME。
+/// 扫描 Kimi Code 本地会话记录（sessions/<工作目录>/<会话>/agents/*/wire.jsonl 的 usage.record），
+/// 并合并 MiniMax Code 本地用量库（local_runtime_token_usage）中调用 Kimi Code 接口的记录。
+/// 原则：只读，绝不修改官方任何文件；不读取/落盘 API Key 或对话内容；尊重 KIMI_CODE_HOME、MINIMAX_DATA_DIR。
 /// 策略：增量扫描 — 记录每个文件的字节偏移量，仅读取新增内容；
 /// 状态持久化到 Application Support，重启后从上次位置继续；
 /// 定时刷新、面板打开与手动刷新均会触发扫描，后台线程执行，不阻塞 UI。
@@ -174,6 +177,7 @@ final class KimiLocalUsageService: ObservableObject {
                 )
             }
         }
+        state.miniMaxLastRowID = json["minimaxLastRowID"] as? Int ?? 0
         return state
     }
 
@@ -186,7 +190,8 @@ final class KimiLocalUsageService: ObservableObject {
             "version": 2,
             "offsets": state.offsets,
             "days": daysDict,
-            "hours": state.hoursByKey
+            "hours": state.hoursByKey,
+            "minimaxLastRowID": state.miniMaxLastRowID
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
         try? data.write(to: stateFileURL, options: .atomic)
@@ -202,21 +207,21 @@ final class KimiLocalUsageService: ObservableObject {
         let root = environment["KIMI_CODE_HOME"] ?? (NSHomeDirectory() + "/.kimi-code")
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         let sessionsURL = rootURL.appendingPathComponent("sessions", isDirectory: true)
-        guard let enumerator = FileManager.default.enumerator(
+        var files: [(url: URL, relPath: String, size: Int)] = []
+        var seenRelPaths = Set<String>()
+        if let enumerator = FileManager.default.enumerator(
             at: sessionsURL,
             includingPropertiesForKeys: [.fileSizeKey],
             options: [.skipsHiddenFiles]
-        ) else { return ([], [], loadScanState()) }
-
-        var files: [(url: URL, relPath: String, size: Int)] = []
-        var seenRelPaths = Set<String>()
-        for case let fileURL as URL in enumerator {
-            guard fileURL.lastPathComponent == "wire.jsonl",
-                  fileURL.path.contains("/agents/"),
-                  let relPath = fileURL.path.relativeTo(root),
-                  let fileSize = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
-            seenRelPaths.insert(relPath)
-            files.append((fileURL, relPath, fileSize))
+        ) {
+            for case let fileURL as URL in enumerator {
+                guard fileURL.lastPathComponent == "wire.jsonl",
+                      fileURL.path.contains("/agents/"),
+                      let relPath = fileURL.path.relativeTo(root),
+                      let fileSize = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
+                seenRelPaths.insert(relPath)
+                files.append((fileURL, relPath, fileSize))
+            }
         }
 
         // 从磁盘恢复上次状态；任一文件被截断/重建时清空累计从零全量重建，避免全量重读叠加到旧总量造成重复计数
@@ -283,6 +288,9 @@ final class KimiLocalUsageService: ObservableObject {
             }
         }
 
+        // 合并 MiniMax Code 中调用 Kimi Code 接口的 Token 消耗（只读 SQLite，按自增 id 增量）
+        scanMiniMaxKimiUsage(into: &state, calendar: calendar)
+
         // 仅清理已消失文件的「字节偏移索引」，防止 offsets 无限膨胀。
         // 注意（勿改）：这里刻意不删除 daysByKey 里的历史用量！本机消耗量采用持续累加口径，
         // 会话文件删除后其已消耗的 Token 仍计入总量，以保持用户累计消耗真实完整。
@@ -316,6 +324,171 @@ final class KimiLocalUsageService: ObservableObject {
         }
 
         return (days, todayHours, state)
+    }
+
+    // MARK: - MiniMax Code 中的 Kimi Code 调用统计
+
+    /// MiniMax Code 数据目录：优先环境变量覆盖，默认 ~/.minimax
+    nonisolated private static func miniMaxDataRoot() -> String {
+        let environment = ProcessInfo.processInfo.environment
+        for key in ["MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"] {
+            if let value = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return NSHomeDirectory() + "/.minimax"
+    }
+
+    /// 从 config.yaml 提取 provider / custom_provider 两段下各供应商 ID 对应的 baseURL。
+    /// 只读取 baseURL 行，不读取 apiKey 等凭据，也不落盘。
+    nonisolated private static func miniMaxProviderBaseURLs(root: String) -> [String: String] {
+        let configURL = URL(fileURLWithPath: root).appendingPathComponent("config.yaml")
+        guard let text = try? String(contentsOf: configURL, encoding: .utf8) else { return [:] }
+
+        var result: [String: String] = [:]
+        var section: String? = nil
+        var currentProvider: String? = nil
+
+        text.enumerateLines { rawLine, _ in
+            if !rawLine.isEmpty && !rawLine.hasPrefix(" ") && !rawLine.hasPrefix("\t") {
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                section = trimmed.hasSuffix(":") ? String(trimmed.dropLast()) : nil
+                currentProvider = nil
+                return
+            }
+            guard section == "provider" || section == "custom_provider" else { return }
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { return }
+            let indent = rawLine.prefix(while: { $0 == " " }).count
+            if indent == 2 && trimmed.hasSuffix(":") {
+                let key = String(trimmed.dropLast()).trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+                currentProvider = key
+                return
+            }
+            guard indent >= 4, let key = currentProvider, result[key] == nil,
+                  trimmed.hasPrefix("baseURL:") else { return }
+            let value = String(trimmed.dropFirst("baseURL:".count))
+                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+            if !value.isEmpty { result[key] = value }
+        }
+        return result
+    }
+
+    /// 判断一条 MiniMax Code 用量是否调用 Kimi Code 接口：
+    /// 优先按供应商配置的 baseURL 是否指向 api.kimi.com 判断（区分订阅接口与按量开放平台）；
+    /// 供应商已从配置删除、查不到 baseURL 时，再按模型名兜底识别 Kimi 系列。
+    nonisolated private static func isMiniMaxKimiUsage(model: String?, providerBaseURLs: [String: String]) -> Bool {
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return false }
+        var providerKey: String? = nil
+        var modelID = model
+
+        if model.hasPrefix("custom_provider:") {
+            let rest = String(model.dropFirst("custom_provider:".count))
+            if let slash = rest.firstIndex(of: "/") {
+                providerKey = String(rest[..<slash])
+                modelID = String(rest[rest.index(after: slash)...])
+            } else {
+                providerKey = rest
+            }
+        } else if let slash = model.firstIndex(of: "/") {
+            providerKey = String(model[..<slash])
+            modelID = String(model[model.index(after: slash)...])
+        }
+
+        if let providerKey, let baseURL = providerBaseURLs[providerKey], !baseURL.isEmpty {
+            return baseURL.lowercased().contains("api.kimi.com")
+        }
+
+        let lowerModel = modelID.lowercased()
+        return lowerModel.contains("kimi")
+            || lowerModel.hasPrefix("k2.") || lowerModel.hasPrefix("k2-")
+            || lowerModel.hasPrefix("k3.") || lowerModel.hasPrefix("k3-")
+    }
+
+    /// 增量读取 MiniMax Code 的 local_runtime_token_usage（桌面端与 CLI 共用），
+    /// 仅累加 Kimi Code 接口的调用；游标前进覆盖所有读过的行（含非 Kimi 行），避免重复扫描。
+    nonisolated private static func scanMiniMaxKimiUsage(into state: inout ScanState, calendar: Calendar) {
+        let root = miniMaxDataRoot()
+        let dbPath = URL(fileURLWithPath: root)
+            .appendingPathComponent("v2/sqlite/runtime-state.sqlite").path
+        guard FileManager.default.fileExists(atPath: dbPath) else { return }
+
+        var db: OpaquePointer? = nil
+        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 1500)
+
+        var maxStmt: OpaquePointer? = nil
+        guard sqlite3_prepare_v2(db, "SELECT COALESCE(MAX(id), 0) FROM local_runtime_token_usage", -1, &maxStmt, nil) == SQLITE_OK else {
+            if let maxStmt { sqlite3_finalize(maxStmt) }
+            return
+        }
+        var maxID = 0
+        if sqlite3_step(maxStmt) == SQLITE_ROW {
+            maxID = Int(sqlite3_column_int64(maxStmt, 0))
+        }
+        sqlite3_finalize(maxStmt)
+
+        // 数据库重建导致 id 回退时，只重置水位到新最大值，不重新叠加历史，避免重复计数
+        if maxID <= state.miniMaxLastRowID {
+            if maxID < state.miniMaxLastRowID { state.miniMaxLastRowID = maxID }
+            return
+        }
+
+        let sql = """
+            SELECT id, model, ts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+            FROM local_runtime_token_usage WHERE id > ?1 ORDER BY id
+            """
+        var stmt: OpaquePointer? = nil
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            if let stmt { sqlite3_finalize(stmt) }
+            return
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, Int64(state.miniMaxLastRowID))
+
+        let providerBaseURLs = miniMaxProviderBaseURLs(root: root)
+        var maxProcessedRowID = state.miniMaxLastRowID
+
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let rowID = Int(sqlite3_column_int64(stmt, 0))
+            maxProcessedRowID = max(maxProcessedRowID, rowID)
+
+            let model: String? = sqlite3_column_type(stmt, 1) != SQLITE_NULL
+                ? sqlite3_column_text(stmt, 1).map { String(cString: $0) }
+                : nil
+            guard isMiniMaxKimiUsage(model: model, providerBaseURLs: providerBaseURLs) else { continue }
+
+            let rawTs = sqlite3_column_int64(stmt, 2)
+            let timeSec: TimeInterval = rawTs < 10_000_000_000 ? TimeInterval(rawTs) : TimeInterval(rawTs) / 1000.0
+            guard timeSec > 0 else { continue }
+
+            let freshInput = max(0, Int(sqlite3_column_int64(stmt, 3)))
+            let output = max(0, Int(sqlite3_column_int64(stmt, 4)))
+            let cacheRead = max(0, Int(sqlite3_column_int64(stmt, 5)))
+            let cacheWrite = max(0, Int(sqlite3_column_int64(stmt, 6)))
+            // 与 Kimi Code 本机卡片口径一致：input = 非缓存输入 + 缓存读 + 缓存写
+            let inputTotal = freshInput + cacheRead + cacheWrite
+            guard inputTotal + output > 0 else { continue }
+
+            let date = Date(timeIntervalSince1970: timeSec)
+            let day = calendar.startOfDay(for: date)
+            let key = scanDayKeyFormatter.string(from: day)
+            var entry = state.daysByKey[key] ?? LocalUsageDayCodable(date: day.timeIntervalSince1970, input: 0, output: 0, cacheRead: 0)
+            entry.input += inputTotal
+            entry.output += output
+            entry.cacheRead += cacheRead
+            state.daysByKey[key] = entry
+
+            let hourKey = String(format: "%@-%02d", key, calendar.component(.hour, from: date))
+            state.hoursByKey[hourKey, default: 0] += inputTotal + output
+        }
+
+        state.miniMaxLastRowID = maxProcessedRowID
     }
 }
 
@@ -449,6 +622,7 @@ struct LocalUsageCard: View {
             LText("Kimi Code 本机消耗量")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.kimiTextPrimary)
+                .help(languageManager.tr("统计 Kimi Code 客户端，以及 MiniMax Code 中通过 Kimi Code 接口（api.kimi.com）发起的 Token 消耗"))
 
             Spacer()
 
