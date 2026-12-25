@@ -1088,3 +1088,11 @@ enum WorkBuddyPoolExporter {
         return exp
     }
 }
+
+extension WorkBuddyCredential {
+    var supportsCodeBuddyCLI: Bool {
+        !isApiKeyMode && !accessToken.isEmpty &&
+        ["www.workbuddy.cn", "workbuddy.cn", "copilot.tencent.com", "www.codebuddy.cn"].contains(domain)
+    }
+}
+
