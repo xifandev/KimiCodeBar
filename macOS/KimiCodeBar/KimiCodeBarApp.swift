@@ -95,6 +95,14 @@ final class LaunchAtLoginManager: ObservableObject {
     }
 }
 
+@main
+enum KimiCodeBarEntry {
+    static func main() {
+        if CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--dsh-") }) { exit(1) }
+        KimiCodeBarApp.main()
+    }
+}
+
 struct KimiCodeBarApp: App {
     @StateObject private var themeManager = ThemeManager.shared
 
@@ -2420,7 +2428,6 @@ private struct WorkBuddyCard: View {
     @StateObject private var languageManager = LanguageManager.shared
 
     @State private var isHoveredLaunch = false
-    @State private var showCopiedToast = false
     @State private var isHoveredCard = false
 
     private var credits: WorkBuddyCredits? {
@@ -2495,10 +2502,6 @@ private struct WorkBuddyCard: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
-                }
-
-                if let phone = account.phone?.trimmingCharacters(in: .whitespacesAndNewlines), !phone.isEmpty {
-                    PhoneCopyIcon(phone: phone, copiedToast: $showCopiedToast)
                 }
 
                 if isActive {
@@ -2591,19 +2594,6 @@ private struct WorkBuddyCard: View {
             }
         }
         .zIndex(isHoveredCard ? 1 : 0)
-        .overlay(alignment: .trailing) {
-            if showCopiedToast {
-                Text(languageManager.tr("已复制到剪贴板"))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.85))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .padding(.trailing, 44)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
-            }
-        }
     }
 
     private func tagPill(_ text: String, color: Color) -> some View {
@@ -6530,9 +6520,6 @@ final class KimiCodeBarModel: ObservableObject {
         let wasPrimary = (primaryAccountID == id)
 
         store.removeAccount(id: id)
-        if UserDefaults.standard.string(forKey: codeBuddyCLIAccountKey) == id.uuidString {
-            UserDefaults.standard.set("", forKey: codeBuddyCLIAccountKey)
-        }
         let remaining = store.snapshot.accounts
         if wasPrimary, let removedIndex, remaining.indices.contains(removedIndex) {
             store.setPrimaryAccount(remaining[removedIndex].id)
@@ -6580,7 +6567,7 @@ final class KimiCodeBarModel: ObservableObject {
         accounts = KimiAccountStore.shared.snapshot.accounts
     }
 
-    /// 设置账号的备注手机号（面板昵称旁展示手机图标、点击复制）；传 nil 或空白清除
+    /// 设置账号的备注手机号（WorkBuddy 在设置页展示号码点击复制，Qoder CN 在面板展示手机图标）；传 nil 或空白清除
     func setAccountPhone(_ id: UUID, phone: String?) {
         let trimmed = phone?.trimmingCharacters(in: .whitespacesAndNewlines)
         KimiAccountStore.shared.setPhone(id: id, phone: (trimmed?.isEmpty == false) ? trimmed : nil)

@@ -175,7 +175,7 @@ struct KimiAccount: Codable, Equatable, Identifiable {
     var id: UUID
     /// 用户自定义别名；为空时界面回退显示「账号 N」
     var alias: String?
-    /// 用户备注的手机号（面板昵称旁手机图标、点击复制，便于区分多账号是谁的）；
+    /// 用户备注的手机号（设置页名称旁展示、点击复制，Qoder CN 另在面板昵称旁展示手机图标，便于区分多账号是谁的）；
     var phone: String?
     var provider: AccountProvider
     var credential: AccountCredential
@@ -184,7 +184,7 @@ struct KimiAccount: Codable, Equatable, Identifiable {
     /// 是否在主面板卡片列表中显示（默认 true；隐藏仅影响面板展示，不删凭证、不影响账号管理）
     var isVisible: Bool = true
 
-    /// 是否支持备注手机号（设置页重命名弹窗出现手机号输入框、面板展示复制图标）
+    /// 是否支持备注手机号（设置页重命名弹窗出现手机号输入框、名称旁展示可点击复制的手机号）
     var supportsPhoneNote: Bool {
         provider == .workbuddy || provider == .qoderCN
     }

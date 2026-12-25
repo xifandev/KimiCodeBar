@@ -1120,6 +1120,8 @@ private struct AccountRow: View {
 
     @StateObject private var languageManager = LanguageManager.shared
     @State private var isHoveredVisibilityIcon = false
+    @State private var isHoveredPhone = false
+    @State private var isPhoneCopied = false
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
     /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
@@ -1194,10 +1196,28 @@ private struct AccountRow: View {
                     if provider == .workbuddy || provider == .qoderCN,
                        let trimmed = phone?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !trimmed.isEmpty {
-                        Text(trimmed)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.kimiTextTertiary)
-                            .lineLimit(1)
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(trimmed, forType: .string)
+                            isPhoneCopied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                isPhoneCopied = false
+                            }
+                        } label: {
+                            Text(trimmed)
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(isPhoneCopied ? Color.green : (isHoveredPhone ? Color.kimiTextPrimary : Color.kimiTextTertiary))
+                                .lineLimit(1)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .background(Color.kimiTextPrimary.opacity(isHoveredPhone ? 0.1 : 0))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .cursor(.pointingHand)
+                        .onHover { isHoveredPhone = $0 }
+                        .help(languageManager.tr(isPhoneCopied ? "已复制" : "点击复制手机号"))
                     }
 
                     // API Key 账号：脱敏 Key 紧跟名称后，不支持显隐切换
