@@ -6938,6 +6938,7 @@ final class KimiCodeBarModel: ObservableObject {
                 case .failed(let message):
                     self.accountCheckinErrors[account.id] = message
                 }
+                WorkBuddyPoolExporter.exportFromLiveState(credits: self.accountWorkBuddyCredits, states: self.accountStates)
 
                 let remaining = KimiAccountStore.shared.freshAccounts()
                     .filter { $0.provider == .workbuddy && !attemptedThisPass.contains($0.id) }
