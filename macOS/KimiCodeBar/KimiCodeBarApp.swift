@@ -2418,10 +2418,8 @@ private struct WorkBuddyCard: View {
 
     @StateObject private var model = KimiCodeBarModel.shared
     @StateObject private var languageManager = LanguageManager.shared
-    @AppStorage(codeBuddyCLIAccountKey, store: .standard) private var codeBuddyCLIAccountID = ""
 
     @State private var isHoveredLaunch = false
-    @State private var isHoveredCLI = false
     @State private var showCopiedToast = false
     @State private var isHoveredCard = false
 
@@ -2442,37 +2440,25 @@ private struct WorkBuddyCard: View {
         model.workBuddyActiveUID == account.workBuddyCredential?.uid
     }
 
-    private var isCLISelected: Bool {
-        codeBuddyCLIAccountID == account.id.uuidString
+    private var isWorkbenchPoolActive: Bool {
+        guard let uid = account.workBuddyCredential?.uid else { return false }
+        return model.workBuddyPoolUsage?.activeItems.contains { $0.uid == uid } == true
     }
 
-    private var canSelectCLI: Bool {
-        account.workBuddyCredential?.supportsCodeBuddyCLI == true && state != .unauthorized
+    private var isWorkbenchPoolRecent: Bool {
+        guard !isWorkbenchPoolActive, let uid = account.workBuddyCredential?.uid else { return false }
+        return model.workBuddyPoolUsage?.lastSelectedUID == uid
     }
 
-    // 仅更改后续桥接请求使用的 UUID，不切换桌面端或主账号。
-    private var cliChoice: some View {
-        Button {
-            guard isCLISelected || canSelectCLI else { return }
-            codeBuddyCLIAccountID = isCLISelected ? "" : account.id.uuidString
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isCLISelected ? "checkmark.circle.fill" : "circle")
-                LText(isCLISelected ? "DSH CLI 已选" : "设为 DSH CLI")
+    private var workbenchPoolUsageHelp: String {
+        guard let usage = model.workBuddyPoolUsage else { return "" }
+        if let uid = account.workBuddyCredential?.uid {
+            let activeForThis = usage.activeItems.filter { $0.uid == uid }
+            if !activeForThis.isEmpty {
+                return languageManager.tr("MacBot 正在用此账号执行 %@ 个任务（模型：%@）", arguments: ["\(activeForThis.count)", activeForThis[0].model])
             }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(isCLISelected ? Color.kimiBlue : (isHoveredCLI ? .kimiTextPrimary : .kimiTextSecondary))
-            .padding(.horizontal, 6)
-            .frame(height: 20)
-            .background((isCLISelected ? Color.kimiBlue : .kimiTextPrimary).opacity(isHoveredCLI ? 0.18 : 0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
         }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .cursor(.pointingHand)
-        .onHover { isHoveredCLI = $0 }
-        .accessibilityLabel(languageManager.tr(isCLISelected ? "取消 DSH CLI 选择" : "设为 DSH CLI"))
-        .help(languageManager.tr(isCLISelected ? "取消 DSH CLI 选择" : "所有 DSH WorkBuddy 会话从下次请求起使用此账号的积分，已有对话会携带历史。不影响桌面端。"))
+        return languageManager.tr("MacBot 最近选用此账号（模型：%@）", arguments: [usage.lastModel ?? "-"])
     }
 
     private var checkinWarning: String? {
@@ -2499,28 +2485,33 @@ private struct WorkBuddyCard: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 16, height: 16)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(model.displayName(for: account))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.kimiTextSecondary)
-                        .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(model.displayName(for: account))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.kimiTextSecondary)
+                    .lineLimit(1)
 
-                    if showsWarningIcon {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.orange)
-                    }
-
-                    if let phone = account.phone?.trimmingCharacters(in: .whitespacesAndNewlines), !phone.isEmpty {
-                        PhoneCopyIcon(phone: phone, copiedToast: $showCopiedToast)
-                    }
-
-                    if isActive {
-                        tagPill(languageManager.tr("桌面端"), color: .kimiBlue)
-                    }
+                if showsWarningIcon {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
                 }
-                if canSelectCLI || isCLISelected { cliChoice }
+
+                if let phone = account.phone?.trimmingCharacters(in: .whitespacesAndNewlines), !phone.isEmpty {
+                    PhoneCopyIcon(phone: phone, copiedToast: $showCopiedToast)
+                }
+
+                if isActive {
+                    tagPill(languageManager.tr("桌面端"), color: .kimiBlue)
+                }
+
+                if isWorkbenchPoolActive {
+                    tagPill(languageManager.tr("工作台在用"), color: .orange)
+                        .help(workbenchPoolUsageHelp)
+                } else if isWorkbenchPoolRecent {
+                    tagPill(languageManager.tr("工作台最近用"), color: .kimiTextSecondary)
+                        .help(workbenchPoolUsageHelp)
+                }
             }
 
             Spacer(minLength: 8)
@@ -2589,6 +2580,7 @@ private struct WorkBuddyCard: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) { isHoveredCard = hovering }
         }
+        .onAppear { model.refreshWorkBuddyPoolUsageFromDisk(throttled: true) }
         .overlay(alignment: .topTrailing) {
             if showsOwnBubble, isHoveredCard, let hoverMessage {
                 CheckinInfoBubble(message: hoverMessage)
@@ -5883,6 +5875,15 @@ final class KimiCodeBarModel: ObservableObject {
     @AppStorage("creditsAutoSort") var creditsAutoSort: Bool = true
 
     @Published var accountWorkBuddyCredits: [UUID: WorkBuddyCredits] = [:]
+    @Published var workBuddyPoolUsage: WorkBuddyPoolUsageSnapshot?
+    private var lastPoolUsageLoadAt: Date = .distantPast
+
+    @MainActor func refreshWorkBuddyPoolUsageFromDisk(throttled: Bool = false) {
+        let now = Date()
+        if throttled, now.timeIntervalSince(lastPoolUsageLoadAt) < 1.0 { return }
+        lastPoolUsageLoadAt = now
+        workBuddyPoolUsage = WorkBuddyPoolUsageSnapshot.loadFromDisk()
+    }
     @Published var accountCheckinDates: [UUID: String] = [:]
     @Published var accountCheckinErrors: [UUID: String] = [:]
     @Published var accountWorkBuddySwitchErrors: [UUID: String] = [:]
@@ -5969,6 +5970,7 @@ final class KimiCodeBarModel: ObservableObject {
             reason: "Periodic quota refresh"
         )
         WorkBuddyPoolExporter.exportFromLiveState(credits: accountWorkBuddyCredits, states: accountStates)
+        refreshWorkBuddyPoolUsageFromDisk()
         refresh(showsLoading: false)
         startQuotaTimer()
         KimiArchiveManager.shared.restartTimer()
@@ -6863,7 +6865,10 @@ final class KimiCodeBarModel: ObservableObject {
 
         let wbAccounts = accounts.filter { $0.provider == .workbuddy }
         guard !wbAccounts.isEmpty, !isRefreshingWorkBuddy else {
-            if wbAccounts.isEmpty { WorkBuddyPoolExporter.exportFromLiveState(credits: accountWorkBuddyCredits, states: accountStates) }
+            if wbAccounts.isEmpty {
+                WorkBuddyPoolExporter.exportFromLiveState(credits: accountWorkBuddyCredits, states: accountStates)
+                Task { @MainActor in self.refreshWorkBuddyPoolUsageFromDisk(throttled: true) }
+            }
             return
         }
         isRefreshingWorkBuddy = true
@@ -6892,6 +6897,7 @@ final class KimiCodeBarModel: ObservableObject {
                         accountStates[account.id] = .failed(msg)
                     }
                     WorkBuddyPoolExporter.exportFromLiveState(credits: self.accountWorkBuddyCredits, states: self.accountStates)
+                    self.refreshWorkBuddyPoolUsageFromDisk(throttled: true)
                 }
 
                 if account.id != wbAccounts.last?.id {
@@ -6903,6 +6909,7 @@ final class KimiCodeBarModel: ObservableObject {
                 self.isRefreshingWorkBuddy = false
                 self.applyCreditsAutoSort(for: .workbuddy, succeeded: succeededIDs)
                 WorkBuddyPoolExporter.exportFromLiveState(credits: self.accountWorkBuddyCredits, states: self.accountStates)
+                self.refreshWorkBuddyPoolUsageFromDisk()
             }
         }
     }

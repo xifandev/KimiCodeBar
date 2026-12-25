@@ -934,6 +934,31 @@ final class WorkBuddyService {
     }
 }
 
+
+/// MacBot 账号池使用状态（与 MacBot 端 WorkBuddyPoolUsage 字段一一对应），只读解析用于面板标识。
+struct WorkBuddyPoolUsageSnapshot: Codable {
+    struct ActiveItem: Codable {
+        let uid: String
+        let label: String
+        let model: String
+        let taskTitle: String
+    }
+
+    let updatedAt: Double
+    let lastSelectedUID: String?
+    let lastSelectedLabel: String?
+    let lastModel: String?
+    let activeItems: [ActiveItem]
+
+    static func loadFromDisk() -> WorkBuddyPoolUsageSnapshot? {
+        let url = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent(".kimi-code-bar/workbuddy-pool-usage.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WorkBuddyPoolUsageSnapshot.self, from: data)
+    }
+}
+
+
 /// 向 MacBot 等本机工作台导出只读账号池快照（只含 accessToken，绝不含 refreshToken）。
 /// 快照文件固定路径，Dev 默认开启写入，正式版默认关闭，避免两个实例互相覆盖。
 enum WorkBuddyPoolExporter {

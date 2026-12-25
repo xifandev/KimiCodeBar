@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+  "工作台在用": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Workbench Active"
+        }
+      }
+    }
+  },
+  "工作台最近用": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Last Used (Workbench)"
+        }
+      }
+    }
+  },
+  "MacBot 正在用此账号执行 %@ 个任务（模型：%@）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "MacBot is running %@ task(s) on this account (model: %@)"
+        }
+      }
+    }
+  },
+  "MacBot 最近选用此账号（模型：%@）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "MacBot last used this account (model: %@)"
+        }
+      }
+    }
+  },
     "版本": {
       "extractionState": "manual",
       "localizations": {
