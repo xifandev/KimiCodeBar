@@ -12,13 +12,13 @@
       }
     }
   },
-  "工作台最近用": {
+  "工作台": {
     "extractionState": "manual",
     "localizations": {
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "Last Used (Workbench)"
+          "value": "Workbench"
         }
       }
     }
@@ -320,7 +320,7 @@
         }
       }
     },
-    "桌面端": {
+    "桌面": {
       "extractionState": "manual",
       "localizations": {
         "en": {

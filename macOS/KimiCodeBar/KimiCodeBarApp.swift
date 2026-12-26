@@ -2505,14 +2505,14 @@ private struct WorkBuddyCard: View {
                 }
 
                 if isActive {
-                    tagPill(languageManager.tr("桌面端"), color: .kimiBlue)
+                    tagPill(languageManager.tr("桌面"), color: .kimiBlue)
                 }
 
                 if isWorkbenchPoolActive {
                     tagPill(languageManager.tr("工作台在用"), color: .orange)
                         .help(workbenchPoolUsageHelp)
                 } else if isWorkbenchPoolRecent {
-                    tagPill(languageManager.tr("工作台最近用"), color: .kimiTextSecondary)
+                    tagPill(languageManager.tr("工作台"), color: .kimiTextSecondary)
                         .help(workbenchPoolUsageHelp)
                 }
             }
