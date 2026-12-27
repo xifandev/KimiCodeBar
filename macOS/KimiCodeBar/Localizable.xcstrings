@@ -1286,28 +1286,6 @@
         }
       }
     },
-    "周 %1$d%% · 5h %2$d%%": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7D %1$d%% · 5H %2$d%%"
-          }
-        }
-      }
-    },
-    "周 %1$d%% · 5h %2$d%% · 30d %3$d%%": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7D %1$d%% · 5H %2$d%% · 30D %3$d%%"
-          }
-        }
-      }
-    },
     "周%1$d%% 5h %2$d%%": {
       "extractionState": "stale",
       "localizations": {
@@ -1997,6 +1975,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Display Style"
+          }
+        }
+      }
+    },
+    "自动（单行或双行）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic (one or two lines)"
           }
         }
       }
@@ -3450,6 +3439,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign in to this ChatGPT account again in the Codex CLI or OpenCode, then retry."
+          }
+        }
+      }
+    },
+    "ChatGPT 已用额度：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT usage: %@"
           }
         }
       }

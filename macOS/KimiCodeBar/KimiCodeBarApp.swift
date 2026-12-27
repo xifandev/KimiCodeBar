@@ -253,17 +253,9 @@ struct KimiLabel: View {
                     .monospacedDigit()
             }
         } else if model.primaryAccount?.provider == .codex {
-            // Codex 主账号：复用 Kimi 的 7D/5H 行式渲染；K/Kimi 品牌前缀样式不适用，归一到 compact
-            if let primary = model.primaryAccount,
-               let cQuota = model.accountCodexQuotas[primary.id],
-               let session = cQuota.session {
-                let scheme: MenuBarDisplayScheme = model.menuBarDisplayScheme == .singleLine ? .singleLine : .compact
-                Image(nsImage: MenuBarTextRenderer.image(
-                    scheme: scheme,
-                    secondaryLabel: "7D",
-                    secondaryPercent: cQuota.weekly?.usedPercent,
-                    fiveHour: session.usedPercent
-                ))
+            if let image = MenuBarTextRenderer.codexImage(rows: model.codexMenuBarRows) {
+                Image(nsImage: image)
+                    .accessibilityLabel(languageManager.tr("ChatGPT 已用额度：%@", model.text))
             } else {
                 Text(model.text)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -282,7 +274,6 @@ struct KimiLabel: View {
         } else if let quota = model.quota {
             Image(nsImage: MenuBarTextRenderer.image(
                 scheme: model.menuBarDisplayScheme,
-                secondaryLabel: "月",
                 secondaryPercent: quota.monthly?.percentage,
                 fiveHour: quota.fiveHour.percentage
             ))
@@ -332,12 +323,13 @@ enum MenuBarTextRenderer {
     // 模板图只读取 alpha 通道，实际染色由系统按菜单栏明暗外观决定，此处颜色只需保证不透明
     private static let textColor = Color.black
 
-    /// Kimi 取消周限额后展示 5H + 月额度（secondaryLabel 传「月」），Codex 保留 7D（secondaryLabel 传「7D」）。
-    /// secondaryPercent 为 nil 时只渲染 5H 部分。
-    static func image(scheme: MenuBarDisplayScheme, secondaryLabel: String, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
+    /// Kimi 的显示样式由用户选择，月度额度可选。
+    static func image(scheme: MenuBarDisplayScheme, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         switch scheme {
         case .compact:
-            return compactImage(secondaryLabel: secondaryLabel, secondaryPercent: secondaryPercent, fiveHour: fiveHour)
+            var rows = [("5H", fiveHour)]
+            if let secondaryPercent { rows.append(("月", secondaryPercent)) }
+            return compactImage(rows)
         case .kPrefix:
             return prefixImage(prefix: "K", secondaryPercent: secondaryPercent, fiveHour: fiveHour)
         case .kimiPrefix:
@@ -347,31 +339,41 @@ enum MenuBarTextRenderer {
         }
     }
 
-    /// DeepSeek 鲸鱼图标 + 余额数字（不带货币符号，余额显示两位小数）。
-    /// 鲸鱼图标 adapted from CodexBar (MIT)，渲染为 template 图由系统按菜单栏明暗染色。
+    /// ChatGPT 按实际返回的周期自动排版，不受 Kimi 的前缀或单行偏好影响。
+    static func codexImage(rows: [(label: String, percent: Int)]) -> NSImage? {
+        guard let first = rows.first else { return nil }
+        if rows.count > 1 { return compactImage(rows) }
+        return iconAndValue("\(first.percent)%") {
+            Image(AccountProvider.codex.logoImageName)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 18, height: 18)
+        }
+    }
+
     static func deepseekImage(balanceText: String) -> NSImage {
-        let content = HStack(spacing: 3) {
+        iconAndValue(balanceText) {
             WhaleShape()
                 .fill(textColor)
                 .frame(width: 18, height: 18)
-            Text(balanceText)
-                .font(.system(size: 12, weight: .medium, design: .default))
-                .monospacedDigit()
         }
-        .foregroundStyle(textColor)
-        .frame(height: 20)
-        .fixedSize(horizontal: true, vertical: false)
-
-        return render(content)
     }
 
     static func workBuddyImage(creditsText: String) -> NSImage {
-        let content = HStack(spacing: 3) {
+        iconAndValue(creditsText) {
             Image(systemName: "sparkle")
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 14, height: 14)
-            Text(creditsText)
+        }
+    }
+
+    private static func iconAndValue<Icon: View>(_ value: String, @ViewBuilder icon: () -> Icon) -> NSImage {
+        let content = HStack(spacing: 3) {
+            icon()
+            Text(value)
                 .font(.system(size: 12, weight: .medium, design: .default))
                 .monospacedDigit()
         }
@@ -411,28 +413,17 @@ enum MenuBarTextRenderer {
         return render(content)
     }
 
-    /// 原始紧凑样式：48pt 宽，两行 5H / 月（或 7D）。
-    /// secondaryPercent 为 nil 时只渲染 5H 行。
-    private static func compactImage(secondaryLabel: String, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
+    /// Kimi 和 ChatGPT 共用的紧凑样式，每个周期一行。
+    private static func compactImage(_ rows: [(label: String, percent: Int)]) -> NSImage {
         let content = VStack(alignment: .trailing, spacing: -1) {
-            HStack(spacing: 2) {
-                Text("5H")
-                    .font(.system(size: 10, weight: .medium, design: .default))
-                    .monospacedDigit()
-                    .frame(width: 16, alignment: .leading)
-                Text(percentageText(fiveHour))
-                    .font(percentageFont(for: fiveHour))
-                    .monospacedDigit()
-                    .frame(width: 30, alignment: .trailing)
-            }
-            if let secondaryPercent {
+            ForEach(rows, id: \.label) { row in
                 HStack(spacing: 2) {
-                    Text(secondaryLabel)
+                    Text(row.label)
                         .font(.system(size: 10, weight: .medium, design: .default))
                         .monospacedDigit()
                         .frame(width: 16, alignment: .leading)
-                    Text(percentageText(secondaryPercent))
-                        .font(percentageFont(for: secondaryPercent))
+                    Text(percentageText(row.percent))
+                        .font(percentageFont(for: row.percent))
                         .monospacedDigit()
                         .frame(width: 30, alignment: .trailing)
                 }
@@ -444,7 +435,7 @@ enum MenuBarTextRenderer {
         return render(content)
     }
 
-    /// 前缀样式：K / Kimi 作为左侧大字号前缀，右侧上下两行百分比（5时 在上，月/7天 在下）。
+    /// 前缀样式：K / Kimi 作为左侧大字号前缀，右侧上下两行百分比（5 小时在上，月在下）。
     /// secondaryPercent 为 nil 时只渲染 5H 百分比。
     private static func prefixImage(prefix: String, secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         let prefixWidth: CGFloat = prefix == "K" ? 14 : 38
@@ -476,7 +467,7 @@ enum MenuBarTextRenderer {
         return render(content)
     }
 
-    /// 单行样式：Kimi 6% · 52%（5时 在前，月/7天 在后；secondaryPercent 为 nil 时只显示 5时）
+    /// 单行样式：Kimi 6% · 52%（5 小时在前，月在后；没有月度额度时只显示 5 小时）
     private static func singleLineImage(secondaryPercent: Int?, fiveHour: Int) -> NSImage {
         let content = HStack(spacing: 4) {
             Text("Kimi")
@@ -5330,34 +5321,35 @@ struct PanelCustomSettingsView: View {
                     .padding(.vertical, 13)
                 }
 
-                // 菜单栏样式
+                // ChatGPT 的样式随额度周期自动切换，保留用户为 Kimi 选择的样式。
                 SettingsCard(title: languageManager.tr("菜单栏样式")) {
+                    let isChatGPT = model.primaryAccount?.provider == .codex
                     VStack(alignment: .leading, spacing: 0) {
                         SettingsCardRow(title: languageManager.tr("显示样式")) {
-                            Picker("", selection: $model.menuBarDisplayScheme) {
-                                ForEach(MenuBarDisplayScheme.allCases) { scheme in
-                                    Text(scheme.displayName).tag(scheme)
+                            if isChatGPT {
+                                LText("自动（单行或双行）")
+                                    .foregroundStyle(.kimiTextSecondary)
+                            } else {
+                                Picker("", selection: $model.menuBarDisplayScheme) {
+                                    ForEach(MenuBarDisplayScheme.allCases) { scheme in
+                                        Text(scheme.displayName).tag(scheme)
+                                    }
                                 }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .frame(width: 180)
                             }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 180)
                         }
 
                         SettingsCardDivider()
                         SettingsCardRow(title: languageManager.tr("实时预览")) {
-                            if let quota = model.quota {
-                                Image(nsImage: MenuBarTextRenderer.image(
-                                    scheme: model.menuBarDisplayScheme,
-                                    secondaryLabel: "月",
-                                    secondaryPercent: quota.monthly?.percentage,
-                                    fiveHour: quota.fiveHour.percentage
-                                ))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            if isChatGPT || model.quota != nil {
+                                KimiLabel()
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
                             } else {
                                 Text("-- · --")
                                     .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -5912,6 +5904,17 @@ final class KimiCodeBarModel: ObservableObject {
         return accounts.first(where: { $0.id == id })
     }
 
+    /// 接口最多返回两个周期。按时长从短到长排列，0% 也是有效用量。
+    var codexMenuBarRows: [(label: String, percent: Int)] {
+        guard let id = primaryAccountID, let quota = accountCodexQuotas[id] else { return [] }
+        if case .unauthorized = accountStates[id] { return [] }
+        return [
+            quota.session.map { ("5H", $0.usedPercent) },
+            quota.weekly.map { ("7D", $0.usedPercent) },
+            quota.monthly.map { ("月", $0.usedPercent) }
+        ].compactMap { $0 }
+    }
+
     /// 兼容属性：主账号的 OAuth token（API Key 主账号为 nil）。现有 UI 只读它判断是否已授权。
     var oauthToken: KimiOAuthToken? {
         guard let id = primaryAccountID else { return nil }
@@ -6376,30 +6379,9 @@ final class KimiCodeBarModel: ObservableObject {
                 text = "--"
             }
         case .codex:
-            // Codex 主账号：与 Kimi 同语义展示已用百分比（周 · 5h · 月按字段有无组合）
             quota = nil
-            if let cQuota = accountCodexQuotas[primaryID] {
-                // 部分订阅只返回周窗口，没有 5 小时限额。
-                guard let session = cQuota.session?.usedPercent else {
-                    let windows = [
-                        cQuota.weekly.map { "7D \($0.usedPercent)%" },
-                        cQuota.monthly.map { "30D \($0.usedPercent)%" }
-                    ].compactMap { $0 }
-                    text = windows.isEmpty ? "--" : windows.joined(separator: " · ")
-                    break
-                }
-                if let weekly = cQuota.weekly?.usedPercent, let monthly = cQuota.monthly?.usedPercent {
-                    text = LanguageManager.tr("周 %1$d%% · 5h %2$d%% · 30d %3$d%%", arguments: [weekly, session, monthly])
-                } else if let weekly = cQuota.weekly?.usedPercent {
-                    text = LanguageManager.tr("周 %1$d%% · 5h %2$d%%", arguments: [weekly, session])
-                } else if let monthly = cQuota.monthly?.usedPercent {
-                    text = LanguageManager.tr("30d %1$d%% · 5h %2$d%%", arguments: [monthly, session])
-                } else {
-                    text = LanguageManager.tr("5h %d%%", arguments: [session])
-                }
-            } else {
-                text = "--"
-            }
+            let rows = codexMenuBarRows
+            text = rows.isEmpty ? "--" : rows.map { "\($0.label) \($0.percent)%" }.joined(separator: " · ")
         }
         switch accountStates[primaryID] {
         case .failed(let message):
