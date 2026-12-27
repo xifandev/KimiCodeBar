@@ -219,17 +219,6 @@
         }
       }
     },
-    "5小时用量": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "5-Hour Usage"
-          }
-        }
-      }
-    },
     "7 天使用 Token": {
       "extractionState": "stale",
       "localizations": {
@@ -298,28 +287,6 @@
       }
     },
     "C": {},
-    "Claude/GPT 5小时": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude/GPT 5-hour"
-          }
-        }
-      }
-    },
-    "Claude/GPT 周限额": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude/GPT weekly"
-          }
-        }
-      }
-    },
     "桌面": {
       "extractionState": "manual",
       "localizations": {
@@ -332,28 +299,6 @@
       }
     },
     "G": {},
-    "Gemini 5小时": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemini 5-hour"
-          }
-        }
-      }
-    },
-    "Gemini 周限额": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemini weekly"
-          }
-        }
-      }
-    },
     "GitHub Release 接口请求失败：%@": {
       "extractionState": "stale",
       "localizations": {
@@ -3542,13 +3487,35 @@
         }
       }
     },
-    "5小时限额": {
+    "%@ 5 小时已用": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "5-Hour Limit"
+            "value": "%@ Used (5h)"
+          }
+        }
+      }
+    },
+    "%@ 每周已用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Used (7d)"
+          }
+        }
+      }
+    },
+    "5 小时已用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used (5h)"
           }
         }
       }
@@ -3564,13 +3531,13 @@
         }
       }
     },
-    "每月限额": {
+    "每月已用": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Monthly Limit"
+            "value": "Used This Month"
           }
         }
       }
@@ -4176,17 +4143,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hide this account from the main panel"
-          }
-        }
-      }
-    },
-    "每月用量": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Monthly Usage"
           }
         }
       }

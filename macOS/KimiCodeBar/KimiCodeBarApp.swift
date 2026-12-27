@@ -3104,7 +3104,7 @@ private struct AntigravityQuotaCard: View {
                 VStack(spacing: 10) {
                     if let gemini = quota.geminiWeekly {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("Gemini 周限额"),
+                            title: languageManager.tr("%@ 每周已用", "Gemini"),
                             usedPercent: gemini.usedPercent,
                             resetFormatted: gemini.resetTimeFormatted,
                             color: .kimiBlue
@@ -3112,7 +3112,7 @@ private struct AntigravityQuotaCard: View {
                     }
                     if let gemini = quota.geminiSession {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("Gemini 5小时"),
+                            title: languageManager.tr("%@ 5 小时已用", "Gemini"),
                             usedPercent: gemini.usedPercent,
                             resetFormatted: gemini.resetTimeFormatted,
                             color: .kimiBlue
@@ -3120,7 +3120,7 @@ private struct AntigravityQuotaCard: View {
                     }
                     if let claude = quota.claudeWeekly {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("Claude/GPT 周限额"),
+                            title: languageManager.tr("%@ 每周已用", "Claude/GPT"),
                             usedPercent: claude.usedPercent,
                             resetFormatted: claude.resetTimeFormatted,
                             color: .kimiBlue
@@ -3128,7 +3128,7 @@ private struct AntigravityQuotaCard: View {
                     }
                     if let claude = quota.claudeSession {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("Claude/GPT 5小时"),
+                            title: languageManager.tr("%@ 5 小时已用", "Claude/GPT"),
                             usedPercent: claude.usedPercent,
                             resetFormatted: claude.resetTimeFormatted,
                             color: .kimiBlue
@@ -3158,8 +3158,7 @@ private struct AntigravityQuotaCard: View {
     }
 }
 
-/// Antigravity 单行限额条：样式对齐 Kimi 卡片 MinimalQuotaRow（「7天 10%」那一行）：
-/// 灰色名称（对应「7天」）+ 主色百分比数字（对应「10%」）+ 3pt 细进度条 + 右侧重置时间。
+/// Antigravity 和 ChatGPT 共用的用量行：标题、已用百分比、进度条和重置时间。
 private struct AntigravityQuotaBar: View {
     let title: String
     let usedPercent: Double
@@ -3170,7 +3169,7 @@ private struct AntigravityQuotaBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // 限额名称：灰色次级文本，同 Kimi 卡「7天」/「5时」层级
+            // 用量标题与 Kimi 卡片使用相同的次级文本样式
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.kimiTextSecondary)
@@ -3281,7 +3280,7 @@ private struct CodexQuotaCard: View {
                 VStack(spacing: 10) {
                     if let session = quota.session {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("5小时限额"),
+                            title: languageManager.tr("5 小时已用"),
                             usedPercent: Double(session.usedPercent),
                             resetFormatted: session.resetTimeFormatted,
                             color: .kimiBlue
@@ -3297,7 +3296,7 @@ private struct CodexQuotaCard: View {
                     }
                     if let monthly = quota.monthly {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("每月限额"),
+                            title: languageManager.tr("每月已用"),
                             usedPercent: Double(monthly.usedPercent),
                             resetFormatted: monthly.resetTimeFormatted,
                             color: .kimiBlue
@@ -3330,7 +3329,7 @@ private struct CodexQuotaCard: View {
 
 // MARK: - 单账号完整卡片组
 
-/// 单账号：上方 5小时用量（左）与 每月用量（右）双列大卡片，下方一张通栏重置卡卡片，
+/// 单账号：上方「5 小时已用」与「每月已用」双列大卡片，下方一张通栏重置卡卡片，
 /// 再往下按开通状态展示加油包卡片。
 private struct SingleAccountQuotaCards: View {
     let account: KimiAccount
@@ -3360,7 +3359,7 @@ private struct SingleAccountQuotaCards: View {
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
                     UsageCard(
-                        title: languageManager.tr("5小时用量"),
+                        title: languageManager.tr("5 小时已用"),
                         subtitle: nil,
                         percentage: quota?.fiveHour.percentage ?? 0,
                         reset: quota?.fiveHour.timeUntilReset ?? "--",
@@ -3369,7 +3368,7 @@ private struct SingleAccountQuotaCards: View {
                     )
 
                     UsageCard(
-                        title: languageManager.tr("每月用量"),
+                        title: languageManager.tr("每月已用"),
                         subtitle: nil,
                         percentage: quota?.monthly?.percentage ?? 0,
                         reset: quota?.monthly?.timeUntilReset ?? "--",
@@ -4000,8 +3999,7 @@ private struct ResetCardDialogButton: View {
 
 // MARK: - 多账号配额卡片
 
-/// 多账号：每个账号一张极简紧凑卡片。头部为账号名与标签，下方为 5时 / 月限额 两行紧凑限额
-/// （月限额后端未返回时不展示）与重置卡数量，多账号时整组高度可控。
+/// 多账号：每个账号一张紧凑卡片，展示账号名、标签、各周期已用比例与重置卡数量。
 private struct AccountQuotaCard: View {
     let account: KimiAccount
     let isPrimary: Bool
@@ -4087,11 +4085,10 @@ private struct AccountQuotaCard: View {
                         .lineLimit(1)
                 }
 
-                // 多账号统一只展示 5小时限额 + 每月限额两行同款紧凑限额（官方已取消周限额，
-                // 接口下发的空壳 usage 不再作为 7天 展示；月限额后端未返回时不展示）。
+                // 官方已取消周限额，忽略接口返回的空壳 usage；仅在有月度数据时展示「每月已用」。
                 VStack(alignment: .leading, spacing: 6) {
                     MinimalQuotaRow(
-                        label: languageManager.tr("5小时限额"),
+                        label: languageManager.tr("5 小时已用"),
                         reset: quota?.fiveHour.timeUntilReset,
                         percentage: quota?.fiveHour.percentage,
                         color: .orange,
@@ -4100,7 +4097,7 @@ private struct AccountQuotaCard: View {
 
                     if let monthly = quota?.monthly {
                         MinimalQuotaRow(
-                            label: languageManager.tr("每月限额"),
+                            label: languageManager.tr("每月已用"),
                             reset: monthly.timeUntilReset,
                             percentage: monthly.percentage,
                             color: .green,
@@ -4115,10 +4112,7 @@ private struct AccountQuotaCard: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.kimiTextSecondary)
                             .lineLimit(1)
-                            .frame(
-                                width: LanguageManager.resolvedLanguage == .zhHans ? 54 : 74,
-                                alignment: .leading
-                            )
+                            .frame(width: MinimalQuotaRow.labelWidth, alignment: .leading)
 
                         HStack(alignment: .firstTextBaseline, spacing: 3) {
                             Text("\(quota?.resetCardCount ?? 0)")
@@ -4167,15 +4161,15 @@ private struct AccountQuotaCard: View {
 /// 多账号卡片「极简」风格的单行限额：短标签 + 百分比 + 进度条 + 重置时间，全在一行。
 /// 每个元素尺寸收敛到最小：标签 11pt、百分比 13pt、进度条 3pt、重置时间 10pt。
 private struct MinimalQuotaRow: View {
-    /// 短标签，如「5时」「月限额」
     let label: String
     let reset: String?
     let percentage: Int?
     let color: Color
     let isLoading: Bool
 
-    private var labelWidth: CGFloat {
-        LanguageManager.resolvedLanguage == .zhHans ? 54 : 74
+    /// 与重置卡共用列宽，容纳「5 小时已用」和英文月度标题。
+    static var labelWidth: CGFloat {
+        LanguageManager.resolvedLanguage == .zhHans ? 60 : 96
     }
 
     private var clampedPercentage: Int {
@@ -4194,12 +4188,11 @@ private struct MinimalQuotaRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // 短标签（「5时」与「月限额」统一宽度对齐进度条起点）
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.kimiTextSecondary)
                 .lineLimit(1)
-                .frame(width: labelWidth, alignment: .leading)
+                .frame(width: Self.labelWidth, alignment: .leading)
 
             // 百分比：最小宽度 38pt 保证两行进度条起点对齐，
             // 内容更宽时（如「100%」）自适应撑开，fixedSize 杜绝截断省略号
