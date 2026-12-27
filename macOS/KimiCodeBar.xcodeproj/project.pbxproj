@@ -26,6 +26,7 @@
 		7B1CA15E0000000000A00001 /* AntigravityOAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */; };
 		7B1CA15E0000000000A00003 /* AntigravityQuotaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000A00004 /* AntigravityQuotaService.swift */; };
 		7B1CA15E0000000000F00001 /* CodexQuotaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000F00002 /* CodexQuotaService.swift */; };
+		7B1CA15E0000000000F30001 /* OpenCodeAuthStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1CA15E0000000000F30002 /* OpenCodeAuthStore.swift */; };
 		FF4EC20D71184E45B29FFDB3C8BC6524 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 35A4DA7EE8214A199549CDB1B5E1C570 /* Sparkle */; };
 		FFAC0CE5E70E4F17AAD3B902 /* KimiCodeBarQuotaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02F47923DD8C405BB3237AE1 /* KimiCodeBarQuotaService.swift */; };
 /* End PBXBuildFile section */
@@ -40,6 +41,7 @@
 		7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityOAuthService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000A00004 /* AntigravityQuotaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityQuotaService.swift; sourceTree = "<group>"; };
 		7B1CA15E0000000000F00002 /* CodexQuotaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaService.swift; sourceTree = "<group>"; };
+		7B1CA15E0000000000F30002 /* OpenCodeAuthStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenCodeAuthStore.swift; sourceTree = "<group>"; };
 		2EF9AB1130A844A89CE0075C /* KimiCodeBarApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KimiCodeBarApp.swift; sourceTree = "<group>"; };
 		510792D7AE86479585E4504C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		528728E8E55940FC93765F944AFE050F /* SparkleUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkleUpdater.swift; sourceTree = "<group>"; };
@@ -110,6 +112,7 @@
 				7B1CA15E0000000000A00002 /* AntigravityOAuthService.swift */,
 				7B1CA15E0000000000A00004 /* AntigravityQuotaService.swift */,
 				7B1CA15E0000000000F00002 /* CodexQuotaService.swift */,
+				7B1CA15E0000000000F30002 /* OpenCodeAuthStore.swift */,
 				02F47923DD8C405BB3237AE1 /* KimiCodeBarQuotaService.swift */,
 				9E4D2C7B1A5F48E3B6D09A21 /* KimiOAuthService.swift */,
 				7B1CA15E00000000000000000000B2 /* KimiAccountStore.swift */,
@@ -209,6 +212,7 @@
 				7B1CA15E0000000000A00001 /* AntigravityOAuthService.swift in Sources */,
 				7B1CA15E0000000000A00003 /* AntigravityQuotaService.swift in Sources */,
 				7B1CA15E0000000000F00001 /* CodexQuotaService.swift in Sources */,
+				7B1CA15E0000000000F30001 /* OpenCodeAuthStore.swift in Sources */,
 				0C489D06D649421680AD66D7 /* KimiCodeBarApp.swift in Sources */,
 				FFAC0CE5E70E4F17AAD3B902 /* KimiCodeBarQuotaService.swift in Sources */,
 				71B3F9A2C4D84E5B0F1A6C8D /* KimiOAuthService.swift in Sources */,

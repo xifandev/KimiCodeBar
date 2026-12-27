@@ -459,7 +459,7 @@ private struct AddAccountSheet: View {
                 } else if selectedProvider == .qoderCN {
                     qoderAddEntry
                 } else if selectedProvider == .codex {
-                    codexAddEntry
+                    CodexAccountPicker(onDismiss: onDismiss)
                 } else if selectedProvider == .minimaxCode {
                     miniMaxAddEntry
                 } else if selectedProvider == .aStudio {
@@ -617,7 +617,7 @@ private struct AddAccountSheet: View {
         case .antigravity: return languageManager.tr("登录 Google 账号")
         case .kimi: return languageManager.tr("选择登录方式")
         case .qoderCN: return languageManager.tr("选择添加方式")
-        case .codex: return languageManager.tr("选择添加方式")
+        case .codex: return languageManager.tr("从 Codex CLI 和 OpenCode 读取")
         case .minimaxCode: return languageManager.tr("选择添加方式")
         case .aStudio: return languageManager.tr("选择添加方式")
         }
@@ -767,72 +767,6 @@ private struct AddAccountSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.10))
         .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
-    // MARK: ChatGPT 添加入口
-
-    /// ChatGPT 平台添加入口：读取本机 Codex CLI 的登录态（~/.codex/auth.json）。
-    /// 与 Qoder 不同：auth.json 是明文 JSON，不触发钥匙串授权弹窗。
-    @State private var isReadingCodex = false
-    @State private var isHoveredCodexRead = false
-    @State private var isHoveredCodexCancel = false
-
-    private var codexAddEntry: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            LText("从本机 Codex 读取")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.kimiTextSecondary)
-
-            LText("需先在终端运行 codex login 登录 ChatGPT 账号，再点下方按钮读取本地登录信息。")
-                .font(.system(size: 11))
-                .foregroundStyle(.kimiTextTertiary)
-
-            HStack(spacing: 10) {
-                Button(action: submitCodexAdd) {
-                    Text(isReadingCodex ? languageManager.tr("读取中…") : languageManager.tr("读取本机"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isHoveredCodexRead ? Color.kimiTextPrimary : Color.kimiTextSecondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color.kimiTextPrimary.opacity(isHoveredCodexRead ? 0.14 : 0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .onHover { isHoveredCodexRead = $0 }
-                .cursor(isReadingCodex ? .arrow : .pointingHand)
-                .disabled(isReadingCodex)
-
-                if isReadingCodex { ProgressView().controlSize(.small) }
-                Spacer()
-                Button(action: onDismiss) {
-                    Text(languageManager.tr("取消"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isHoveredCodexCancel ? Color.kimiTextPrimary : Color.kimiTextSecondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color.kimiTextPrimary.opacity(isHoveredCodexCancel ? 0.14 : 0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .onHover { isHoveredCodexCancel = $0 }
-                .cursor(isReadingCodex ? .arrow : .pointingHand)
-                .disabled(isReadingCodex)
-            }
-
-            if let apiKeyError {
-                ErrorMessageView(message: apiKeyError)
-                    .padding(.horizontal, 4)
-            }
-        }
-    }
-
-    private func submitCodexAdd() {
-        isReadingCodex = true
-        Task {
-            let error = await KimiCodeBarModel.shared.addCodexAccount()
-            isReadingCodex = false
-            if let error { apiKeyError = error } else { onDismiss() }
-        }
     }
 
     // MARK: MiniMax Code 添加入口
@@ -1100,6 +1034,155 @@ private struct AddAccountSheet: View {
     }
 }
 
+// MARK: - 本机 ChatGPT 账号
+
+private struct CodexAccountPicker: View {
+    let onDismiss: () -> Void
+
+    @EnvironmentObject private var model: KimiCodeBarModel
+    @StateObject private var languageManager = LanguageManager.shared
+    @State private var accounts: [CodexLocalAccount] = []
+    @State private var selection: Set<String> = []
+    @State private var hoveredID: String?
+    @State private var readError: String?
+    @State private var failures: [String: String] = [:]
+    @State private var operation: Task<Void, Never>?
+
+    private var isBusy: Bool { operation != nil }
+    private var savedIDs: Set<String> {
+        Set(model.accounts.compactMap { $0.codexCredential?.identity })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if accounts.isEmpty {
+                LText("可同时添加多个 ChatGPT 账号查看额度。登录由原客户端管理，读取不会切换账号。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextTertiary)
+            } else {
+                LText("勾选要查看额度的账号。再次选择已添加的账号会更新登录来源，保留原有设置。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.kimiTextSecondary)
+                if accounts.count > 3 {
+                    ScrollView { accountRows }.frame(height: 120)
+                } else {
+                    accountRows
+                }
+            }
+
+            if let readError { ErrorMessageView(message: readError) }
+
+            HStack(spacing: 10) {
+                if !accounts.isEmpty {
+                    AccountPrimaryButton(
+                        title: isBusy ? languageManager.tr("验证中…") : languageManager.tr("添加所选（%@）", "\(selection.count)"),
+                        disabled: selection.isEmpty || isBusy
+                    ) {
+                        let selected = accounts.filter { selection.contains($0.id) }
+                        operation = Task { await submit(selected) }
+                    }
+                }
+                AccountActionButton(
+                    title: languageManager.tr(accounts.isEmpty ? "读取本机" : "重新读取"),
+                    disabled: isBusy, action: scan
+                )
+                if isBusy { ProgressView().controlSize(.small) }
+                Spacer()
+                AccountActionButton(title: languageManager.tr("取消")) {
+                    operation?.cancel()
+                    onDismiss()
+                }
+            }
+        }
+        .onDisappear { operation?.cancel() }
+    }
+
+    private var accountRows: some View {
+        VStack(spacing: 6) {
+            ForEach(accounts) { account in
+                let isHovered = hoveredID == account.id && !isBusy
+                Toggle(isOn: Binding(
+                    get: { selection.contains(account.id) },
+                    set: { checked in
+                        if checked { selection.insert(account.id) } else { selection.remove(account.id) }
+                    }
+                )) {
+                    HStack(spacing: 6) {
+                        Text(account.credential.displayName)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.kimiTextPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Text(sourceLabel(account))
+                            .font(.system(size: 10))
+                            .foregroundStyle(account.activeInOpenCode ? Color.kimiBlue : Color.kimiTextSecondary)
+                        if savedIDs.contains(account.id) {
+                            StatusTag(text: languageManager.tr("已添加"), color: .kimiTextSecondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .toggleStyle(.checkbox)
+                .padding(8)
+                .background(Color.kimiTextPrimary.opacity(isHovered ? 0.12 : 0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .disabled(isBusy)
+                .opacity(isBusy ? 0.6 : 1)
+                .cursor(isBusy ? .arrow : .pointingHand)
+                .onHover { hoveredID = $0 ? account.id : nil }
+
+                if let failure = failures[account.id] {
+                    Text(failure)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func sourceLabel(_ account: CodexLocalAccount) -> String {
+        let openCode = account.activeInOpenCode ? languageManager.tr("OpenCode 在用") : "OpenCode"
+        switch account.credential.source {
+        case .codexCLI: return "Codex CLI"
+        case .openCode: return openCode
+        case .both: return "Codex CLI + \(openCode)"
+        }
+    }
+
+    private func scan() {
+        failures = [:]
+        readError = nil
+        operation = Task {
+            let sessions = await CodexAuthStore.discover()
+            guard !Task.isCancelled else { return }
+            accounts = sessions.accounts
+            readError = sessions.readError
+            if accounts.isEmpty && readError == nil {
+                readError = languageManager.tr("未找到 ChatGPT 账号，请先在 OpenCode 中登录 ChatGPT 或在终端运行 codex login")
+            }
+            selection = Set(accounts.map(\.id)).subtracting(savedIDs)
+            // 仅有一个新 CLI 账号时沿用一键添加。已有账号的来源必须显式勾选才能更新。
+            if accounts.count == 1, accounts.first?.credential.source == .codexCLI,
+               !selection.isEmpty, readError == nil {
+                await submit(accounts)
+            } else {
+                operation = nil
+            }
+        }
+    }
+
+    private func submit(_ selected: [CodexLocalAccount]) async {
+        let errors = await model.addCodexAccounts(selected)
+        guard !Task.isCancelled else { return }
+        operation = nil
+        failures = errors
+        selection = Set(errors.keys)
+        if errors.isEmpty { onDismiss() }
+    }
+}
+
 // MARK: - 账号行
 
 private struct AccountRow: View {
@@ -1124,7 +1207,7 @@ private struct AccountRow: View {
     @State private var isPhoneCopied = false
 
     /// 是否走 OAuth 流程（可重新授权）：Kimi OAuth、Antigravity OAuth 属于此类。
-    /// Codex 的「重新授权」是重读本机 auth.json，同样归入此类以展示重新授权按钮。
+    /// ChatGPT 的「重新读取」只检查原账号的本机登录态。
     /// API Key 账号走「修改 Key」入口，不在此列。
     private var isOAuth: Bool {
         if case .oauth = credential { return true }
@@ -1278,7 +1361,7 @@ private struct AccountRow: View {
                         || provider == .minimaxCode || provider == .aStudio
                     if isOAuth, !isLocalRead {
                         AccountActionButton(
-                            title: languageManager.tr("重新授权"),
+                            title: languageManager.tr(provider == .codex ? "重新读取" : "重新授权"),
                             color: .kimiBlue,
                             hoveredColor: .kimiBlue,
                             disabled: reauthorizeDisabled,

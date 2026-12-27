@@ -3,19 +3,55 @@ import Foundation
 // MARK: - Codex (ChatGPT) 凭证与配额模型
 //
 // 设计参考 CodexBar（MIT，github.com/steipete/CodexBar）的精简版：
-// - 凭证完全复用本机 Codex CLI 的登录态（~/.codex/auth.json），用户无需在 Bar 内重新登录；
-// - 每次刷新重读 auth.json——Codex CLI 会自己轮换 token，读文件总能拿到最新登录态；
-// - 绝不自己消费 refresh_token：OpenAI 刷新会轮换 refresh_token，
-//   我们刷新后旧 token 失效会把用户的 Codex CLI 踢下线。
+// 每次查询都从已选客户端按账号重读登录态。续期由原客户端负责，避免轮换
+// refresh_token 导致 Codex CLI 或 OpenCode 掉线。
 
-/// Codex 账号凭证：读取自本机 Codex CLI 的 ~/.codex/auth.json。
-/// 只持久化账号身份与凭据快照；刷新时重读文件取最新 token。
-struct CodexCredential: Codable, Equatable {
-    var accessToken: String
-    /// ChatGPT 账号 ID（调用用量接口时经 ChatGPT-Account-Id 头携带；也是账号去重标识）
+/// 保存账号身份和来源。旧版解码要求 accessToken 字段存在，新账号只写空串。
+struct CodexCredential: Codable, Equatable, Sendable {
+    enum Source: String, Codable, Sendable {
+        case codexCLI, openCode, both
+    }
+
+    private let accessToken = ""
+    /// ChatGPT 账号 / 工作区 ID，调用用量接口时经 ChatGPT-Account-Id 头携带。
     var accountId: String?
-    /// 从 id_token / access_token 的 JWT claim 中解析出的邮箱（可能为空），仅作显示用
+    var userId: String?
     var email: String?
+    var source: Source
+
+    /// 同一团队工作区的多个成员可以共用 accountId，但各自的额度和登录态不同。
+    var identity: String? {
+        let workspace = accountId ?? ""
+        if let userId, !userId.isEmpty { return "\(workspace):user:\(userId)" }
+        if let email, !email.isEmpty { return "\(workspace):email:\(email.lowercased())" }
+        return workspace.isEmpty ? nil : workspace
+    }
+
+    var displayName: String {
+        if let email, !email.isEmpty { return email }
+        if let accountId { return "ChatGPT · \(accountId.suffix(6))" }
+        return "ChatGPT"
+    }
+
+    var loginHint: String {
+        switch source {
+        case .codexCLI: return LanguageManager.tr("请在 Codex CLI 运行 codex login 登录此账号后重试")
+        case .openCode: return LanguageManager.tr("请在 OpenCode 中重新登录此 ChatGPT 账号后重试")
+        case .both: return LanguageManager.tr("请在 Codex CLI 或 OpenCode 中重新登录此 ChatGPT 账号后重试")
+        }
+    }
+}
+
+extension CodexCredential {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        // 旧版只存了 CLI 的凭据快照，从中恢复成员身份，后续保存不再携带令牌。
+        let legacy = CodexTokenClaims(try values.decodeIfPresent(String.self, forKey: .accessToken))
+        accountId = try values.decodeIfPresent(String.self, forKey: .accountId) ?? legacy?.accountId
+        userId = try values.decodeIfPresent(String.self, forKey: .userId) ?? legacy?.userId
+        email = try values.decodeIfPresent(String.self, forKey: .email) ?? legacy?.email
+        source = try values.decodeIfPresent(Source.self, forKey: .source) ?? .codexCLI
+    }
 }
 
 /// 单个限额窗口（5 小时 / 每周 / 每月共用同一结构）
@@ -75,6 +111,7 @@ struct CodexQuota: Equatable, Sendable {
         case "go": return "Go"
         case "plus": return "Plus"
         case "pro": return "Pro"
+        case "prolite", "pro_lite": return "Pro Lite"
         case "team": return "Team"
         case "business": return "Business"
         case "enterprise": return "Enterprise"
@@ -88,21 +125,104 @@ struct CodexQuota: Equatable, Sendable {
 
 // MARK: - 本地凭证读取
 
-enum CodexAuthError: LocalizedError {
-    /// auth.json 不存在（未安装 Codex CLI 或未登录）
-    case notFound
-    /// 文件存在但没有可用 token
-    case missingTokens
+/// 只用 JWT 内容区分本机登录，实际添加前还要请求服务端确认身份和额度。
+private struct CodexTokenClaims {
+    let accountId: String?
+    let userId: String?
+    let email: String?
 
-    var errorDescription: String? {
-        switch self {
-        case .notFound, .missingTokens:
-            return LanguageManager.tr("未检测到 Codex 登录信息，请先在终端运行 codex login")
-        }
+    init?(_ token: String?) {
+        guard let token, !token.isEmpty else { return nil }
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return nil }
+        var encoded = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let auth = payload["https://api.openai.com/auth"] as? [String: Any]
+        let profile = payload["https://api.openai.com/profile"] as? [String: Any]
+        accountId = nonEmpty((payload["chatgpt_account_id"] ?? auth?["chatgpt_account_id"]) as? String)
+        userId = nonEmpty((auth?["chatgpt_user_id"] ?? auth?["user_id"]) as? String)
+        email = nonEmpty((payload["email"] ?? profile?["email"]) as? String)
     }
 }
 
+private func nonEmpty(_ value: String?) -> String? {
+    let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed?.isEmpty == false ? trimmed : nil
+}
+
+/// 供添加弹窗显示的候选账号，不携带客户端令牌。
+struct CodexLocalAccount: Identifiable, Sendable {
+    let id: String
+    var credential: CodexCredential
+    var activeInOpenCode: Bool
+}
+
 enum CodexAuthStore {
+    struct Sessions: Sendable {
+        private(set) var accounts: [CodexLocalAccount] = []
+        private(set) var tokens: [String: [String]] = [:]
+        var readError: String?
+
+        mutating func add(accessToken: String, accountId: String?, idToken: String? = nil,
+                          source: CodexCredential.Source, active: Bool = false) {
+            guard let token = nonEmpty(accessToken) else { return }
+            let accessClaims = CodexTokenClaims(token)
+            let idClaims = CodexTokenClaims(idToken)
+            let id = nonEmpty(accountId) ?? idClaims?.accountId ?? accessClaims?.accountId
+            // OpenCode 的 credential.id 是客户端记录 ID，不能作为 ChatGPT-Account-Id。
+            guard source == .codexCLI || id != nil else { return }
+            let email = idClaims?.email ?? accessClaims?.email
+            let credential = CodexCredential(accountId: id, userId: accessClaims?.userId ?? idClaims?.userId,
+                                             email: email, source: source)
+            guard let key = credential.identity else { return }
+
+            if let index = accounts.firstIndex(where: { $0.id == key }) {
+                if accounts[index].credential.source != source {
+                    accounts[index].credential.source = .both
+                }
+                if accounts[index].credential.email == nil { accounts[index].credential.email = email }
+                if active { accounts[index].activeInOpenCode = true }
+            } else {
+                accounts.append(CodexLocalAccount(id: key, credential: credential, activeInOpenCode: active))
+            }
+            if tokens[key]?.contains(token) != true {
+                tokens[key, default: []].append(token)
+            }
+        }
+    }
+
+    /// 添加弹窗只接收身份和来源，不持有令牌。用户确认后再按身份读取最新登录态。
+    static func discover() async -> (accounts: [CodexLocalAccount], readError: String?) {
+        let sessions = await read(source: .both)
+        return (sessions.accounts, sessions.readError)
+    }
+
+    fileprivate static func read(source: CodexCredential.Source) async -> Sessions {
+        var sessions = Sessions()
+        if source != .codexCLI {
+            do {
+                for entry in try OpenCodeAuthStore.load() {
+                    sessions.add(accessToken: entry.access, accountId: entry.accountID,
+                                 source: .openCode, active: entry.active)
+                }
+            } catch {
+                sessions.readError = error.localizedDescription
+            }
+        }
+        if source != .openCode, let data = try? Data(contentsOf: authFileURL()),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let tokens = json["tokens"] as? [String: Any],
+           let access = tokens["access_token"] as? String {
+            sessions.add(accessToken: access, accountId: tokens["account_id"] as? String,
+                         idToken: tokens["id_token"] as? String, source: .codexCLI)
+        }
+        return sessions
+    }
+
     /// auth.json 路径：尊重 CODEX_HOME 环境变量，默认 ~/.codex/auth.json
     static func authFileURL(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let codexHome = env["CODEX_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -114,62 +234,6 @@ enum CodexAuthStore {
             .appendingPathComponent(".codex", isDirectory: true)
             .appendingPathComponent("auth.json")
     }
-
-    /// 读取并解析 auth.json。文件结构：
-    /// { "tokens": { "access_token": "...", "refresh_token": "...", "id_token": "...", "account_id": "..." } }
-    static func load() throws -> CodexCredential {
-        let url = authFileURL()
-        guard let data = try? Data(contentsOf: url) else {
-            throw CodexAuthError.notFound
-        }
-        return try parse(data: data)
-    }
-
-    static func parse(data: Data) throws -> CodexCredential {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tokens = json["tokens"] as? [String: Any],
-              let accessToken = nonEmpty(tokens["access_token"] as? String) else {
-            throw CodexAuthError.missingTokens
-        }
-
-        let idToken = nonEmpty(tokens["id_token"] as? String)
-        // account_id 一般直接持久化在 auth.json；缺失时从 JWT claim 兜底解析
-        let accountId = nonEmpty(tokens["account_id"] as? String)
-            ?? jwtClaim("chatgpt_account_id", idToken: idToken, accessToken: accessToken)
-        let email = jwtClaim("email", idToken: idToken, accessToken: nil)
-
-        return CodexCredential(accessToken: accessToken, accountId: accountId, email: email)
-    }
-
-    private static func nonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
-    }
-
-    /// 解码 JWT payload 提取指定 claim（不校验签名，仅本地解析）
-    private static func jwtClaim(_ key: String, idToken: String?, accessToken: String?) -> String? {
-        for token in [idToken, accessToken].compactMap({ $0 }) {
-            let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-            guard parts.count == 3 else { continue }
-            var encoded = String(parts[1])
-                .replacingOccurrences(of: "-", with: "+")
-                .replacingOccurrences(of: "_", with: "/")
-            encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
-            guard let payloadData = Data(base64Encoded: encoded),
-                  let payload = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any]
-            else { continue }
-
-            if let value = nonEmpty(payload[key] as? String) {
-                return value
-            }
-            // OpenAI 也把账号 ID 放在 namespaced claim 里
-            if let auth = payload["https://api.openai.com/auth"] as? [String: Any],
-               let value = nonEmpty(auth[key] as? String) {
-                return value
-            }
-        }
-        return nil
-    }
 }
 
 // MARK: - 远程配额服务
@@ -180,25 +244,46 @@ final class CodexQuotaService: Sendable {
     /// ChatGPT 网页版自用的用量接口（非公开 API），返回 5 小时 / 每周（/每月）窗口与套餐信息
     private static let usageURL = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
 
-    private init() {}
+    private let session: URLSession
+
+    private init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpShouldSetCookies = false
+        session = URLSession(configuration: configuration)
+    }
+
+    /// 返回 nil 表示原登录已不可用。两个客户端都登录了同一账号时，鉴权失败可尝试另一份登录态。
+    func fetchUsage(for credential: CodexCredential) async -> Result<CodexQuota, QuotaError>? {
+        guard let key = credential.identity else { return nil }
+        let sessions = await CodexAuthStore.read(source: credential.source)
+        for token in sessions.tokens[key] ?? [] {
+            guard !Task.isCancelled else { return nil }
+            let result = await fetchUsage(accessToken: token, credential: credential)
+            if case .failure(.httpError(let code, _)) = result, code == 401 || code == 403 { continue }
+            return result
+        }
+        if let error = sessions.readError { return .failure(.providerError(error)) }
+        return nil
+    }
 
     /// 查询当前 ChatGPT 账号的 Codex 用量限额。
     /// token 失效（401/403）返回 httpError，由调用方把账号标记为「登录失效」。
-    func fetchUsage(accessToken: String, accountId: String?) async -> Result<CodexQuota, QuotaError> {
+    private func fetchUsage(accessToken: String, credential: CodexCredential) async -> Result<CodexQuota, QuotaError> {
         var request = URLRequest(url: Self.usageURL)
         request.httpMethod = "GET"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("KimiCodeBar", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 30
-        if let accountId, !accountId.isEmpty {
+        if let accountId = credential.accountId, !accountId.isEmpty {
             request.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-Id")
         }
 
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await session.data(for: request)
         } catch {
             return .failure(.networkError(error.localizedDescription))
         }
@@ -207,10 +292,11 @@ final class CodexQuotaService: Sendable {
             return .failure(.invalidResponse)
         }
         guard httpResponse.statusCode == 200 else {
-            let message = KimiCodeBarQuotaService.extractErrorMessage(from: data) ?? "HTTP \(httpResponse.statusCode)"
-            return .failure(.httpError(statusCode: httpResponse.statusCode, message: message))
+            let code = httpResponse.statusCode
+            if code == 401 || code == 403 { return .failure(.httpError(statusCode: code, message: "HTTP \(code)")) }
+            return .failure(.providerError(LanguageManager.tr("ChatGPT 额度查询失败（HTTP %@）", arguments: ["\(code)"])))
         }
-        guard let quota = Self.parse(data: data), quota.hasAnyWindow || quota.creditsBalance != nil else {
+        guard let quota = Self.parse(data: data, credential: credential), quota.hasAnyWindow || quota.creditsBalance != nil else {
             return .failure(.invalidResponse)
         }
         return .success(quota)
@@ -228,11 +314,17 @@ final class CodexQuotaService: Sendable {
     //   "credits": { "has_credits": true, "unlimited": false, "balance": 12.34 }
     // }
 
-    private static func parse(data: Data) -> CodexQuota? {
+    private static func parse(data: Data, credential: CodexCredential) -> CodexQuota? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
         }
 
+        if let accountId = credential.accountId, let returnedID = json["account_id"] as? String, accountId != returnedID {
+            return nil
+        }
+        if let userId = credential.userId, let returnedID = json["user_id"] as? String, userId != returnedID {
+            return nil
+        }
         let planType = json["plan_type"] as? String
         let rateLimit = json["rate_limit"] as? [String: Any]
         let primary = parseWindow(rateLimit?["primary_window"] as? [String: Any])

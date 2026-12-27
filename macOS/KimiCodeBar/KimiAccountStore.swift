@@ -435,12 +435,26 @@ final class KimiAccountStore {
         }
     }
 
-    /// 更新 Codex 账号的凭证快照（CLI 轮换 token 后回写）
-    func updateCodexCredential(id: UUID, credential: CodexCredential) {
+    /// 在同一次磁盘合并中查重、关联登录来源，保留已有账号的 UUID、别名、显隐和主账号设置。
+    func saveCodexAccount(_ account: CodexLocalAccount) -> UUID {
+        var id = UUID()
         mutate { format in
-            guard let index = format.accounts.firstIndex(where: { $0.id == id }) else { return }
-            format.accounts[index].credential = .codex(credential)
+            if let index = format.accounts.firstIndex(where: {
+                $0.provider == .codex && $0.codexCredential?.identity == account.id
+            }) {
+                id = format.accounts[index].id
+                var credential = account.credential
+                if credential.email == nil { credential.email = format.accounts[index].codexCredential?.email }
+                format.accounts[index].credential = .codex(credential)
+                format.accounts[index].accountIdentifier = credential.accountId
+            } else {
+                format.accounts.append(KimiAccount(
+                    id: id, provider: .codex, credential: .codex(account.credential),
+                    accountIdentifier: account.credential.accountId
+                ))
+            }
         }
+        return id
     }
 
     /// 更新 MiniMax Code 账号的凭证（token 续期后落盘）

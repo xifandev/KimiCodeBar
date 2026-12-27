@@ -2,6 +2,7 @@ import Foundation
 
 enum QuotaError: Error, Equatable {
     case invalidKeyFormat
+    case providerError(String)
     case invalidURL
     case networkError(String)
     case httpError(statusCode: Int, message: String)

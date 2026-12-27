@@ -255,13 +255,14 @@ struct KimiLabel: View {
         } else if model.primaryAccount?.provider == .codex {
             // Codex 主账号：复用 Kimi 的 7D/5H 行式渲染；K/Kimi 品牌前缀样式不适用，归一到 compact
             if let primary = model.primaryAccount,
-               let cQuota = model.accountCodexQuotas[primary.id] {
+               let cQuota = model.accountCodexQuotas[primary.id],
+               let session = cQuota.session {
                 let scheme: MenuBarDisplayScheme = model.menuBarDisplayScheme == .singleLine ? .singleLine : .compact
                 Image(nsImage: MenuBarTextRenderer.image(
                     scheme: scheme,
                     secondaryLabel: "7D",
                     secondaryPercent: cQuota.weekly?.usedPercent,
-                    fiveHour: cQuota.session?.usedPercent ?? 0
+                    fiveHour: session.usedPercent
                 ))
             } else {
                 Text(model.text)
@@ -3272,7 +3273,7 @@ private struct CodexQuotaCard: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.red)
 
-                    LText("登录失效，请到设置-账号管理处理")
+                    Text(account.codexCredential?.loginHint ?? languageManager.tr("登录失效，请到设置-账号管理处理"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.kimiTextSecondary)
                 }
@@ -3303,10 +3304,11 @@ private struct CodexQuotaCard: View {
                         )
                     }
                 }
-            } else if case .failed(let message) = state {
-                Text(message)
+            }
+            if case .failed(let message) = state {
+                LText("实时额度刷新失败：%@", message)
                     .font(.system(size: 11))
-                    .foregroundStyle(.kimiTextTertiary)
+                    .foregroundStyle(.orange)
             }
         }
         .padding(.horizontal, 14)
@@ -6098,7 +6100,7 @@ final class KimiCodeBarModel: ObservableObject {
 
     /// 刷新各平台网络账号配额（Kimi / DeepSeek / Codex / Antigravity）。错误隔离：单账号失败（含登录失效）
     /// 只标记该账号、不影响任何其他账号；各账号独立并发拉取，谁的请求先返回就先更新谁的界面，不等待整批完成。
-    func refreshAllAccounts(showsLoading: Bool = true) {
+    func refreshAllAccounts(showsLoading: Bool = true, only accountID: UUID? = nil) {
         errorMessage = nil
 
         let store = KimiAccountStore.shared
@@ -6135,14 +6137,10 @@ final class KimiCodeBarModel: ObservableObject {
         accountCheckinErrors = accountCheckinErrors.filter { validIDs.contains($0.key) }
         accountWorkBuddySwitchErrors = accountWorkBuddySwitchErrors.filter { validIDs.contains($0.key) }
         for key in Array(accountFetchTasks.keys) where !validIDs.contains(key) {
-            accountFetchTasks[key]?.cancel()
-            accountFetchTasks.removeValue(forKey: key)
-            accountFetchRunTokens.removeValue(forKey: key)
-            accountFetchStartTimes.removeValue(forKey: key)
-            manualRefreshAccountIDs.remove(key)
+            cancelAccountFetch(key)
         }
 
-        for account in snapshot.accounts {
+        for account in snapshot.accounts where accountID == nil || account.id == accountID {
             switch account.provider {
             case .kimi, .deepseek, .antigravity, .codex:
                 break
@@ -6196,6 +6194,13 @@ final class KimiCodeBarModel: ObservableObject {
         isLoading = !manualRefreshAccountIDs.isEmpty
     }
 
+    private func cancelAccountFetch(_ id: UUID) {
+        accountFetchTasks.removeValue(forKey: id)?.cancel()
+        accountFetchRunTokens.removeValue(forKey: id)
+        accountFetchStartTimes.removeValue(forKey: id)
+        manualRefreshAccountIDs.remove(id)
+    }
+
     private func fetchAccountQuotaResult(_ account: KimiAccount) async -> (AccountFetchResult?, QuotaError?) {
         switch account.provider {
         case .kimi:
@@ -6243,25 +6248,14 @@ final class KimiCodeBarModel: ObservableObject {
                 return (nil, error)
             }
         case .codex:
-            // 每次刷新重读 auth.json——Codex CLI 会自己轮换 token，绝不自己消费 refresh_token
-            guard let stored = account.codexCredential,
-                  let fresh = try? CodexAuthStore.load(),
-                  fresh.accountId == stored.accountId else {
+            guard let credential = account.codexCredential,
+                  let result = await codexService.fetchUsage(for: credential) else {
                 return (nil, nil)
             }
-            if fresh != stored {
-                KimiAccountStore.shared.updateCodexCredential(id: account.id, credential: fresh)
-            }
-            switch await self.codexService.fetchUsage(
-                accessToken: fresh.accessToken,
-                accountId: fresh.accountId
-            ) {
+            switch result {
             case .success(let quota):
                 return (.codex(quota), nil)
             case .failure(let error):
-                if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
-                    return (nil, nil)
-                }
                 return (nil, error)
             }
         default:
@@ -6392,7 +6386,15 @@ final class KimiCodeBarModel: ObservableObject {
             // Codex 主账号：与 Kimi 同语义展示已用百分比（周 · 5h · 月按字段有无组合）
             quota = nil
             if let cQuota = accountCodexQuotas[primaryID] {
-                let session = cQuota.session?.usedPercent ?? 0
+                // 部分订阅只返回周窗口，没有 5 小时限额。
+                guard let session = cQuota.session?.usedPercent else {
+                    let windows = [
+                        cQuota.weekly.map { "7D \($0.usedPercent)%" },
+                        cQuota.monthly.map { "30D \($0.usedPercent)%" }
+                    ].compactMap { $0 }
+                    text = windows.isEmpty ? "--" : windows.joined(separator: " · ")
+                    break
+                }
                 if let weekly = cQuota.weekly?.usedPercent, let monthly = cQuota.monthly?.usedPercent {
                     text = LanguageManager.tr("周 %1$d%% · 5h %2$d%% · 30d %3$d%%", arguments: [weekly, session, monthly])
                 } else if let weekly = cQuota.weekly?.usedPercent {
@@ -6587,24 +6589,8 @@ final class KimiCodeBarModel: ObservableObject {
     func reauthorizeAccount(_ id: UUID) {
         guard let account = accounts.first(where: { $0.id == id }) else { return }
         if account.provider == .codex {
-            // Codex 重新授权 = 重读本机 auth.json（用户需先重新运行 codex login）
-            Task {
-                do {
-                    let credential = try CodexAuthStore.load()
-                    let store = KimiAccountStore.shared
-                    store.updateCodexCredential(id: id, credential: credential)
-                    store.updateAccountIdentifier(id: id, identifier: credential.accountId)
-                    await MainActor.run {
-                        self.accounts = store.snapshot.accounts
-                        self.accountStates[id] = .idle
-                        self.refresh(showsLoading: false)
-                    }
-                } catch {
-                    await MainActor.run {
-                        self.accountStates[id] = .failed(error.localizedDescription)
-                    }
-                }
-            }
+            // 只重读该账号原有来源，不能用客户端当前选中的其他账号覆盖它。
+            refreshAllAccounts(showsLoading: false, only: id)
             return
         }
         if account.provider == .antigravity {
@@ -6776,7 +6762,7 @@ final class KimiCodeBarModel: ObservableObject {
         case .qoderCN:
             return LanguageManager.tr("Qoder CN 凭据由客户端管理，请重新读取本机登录态")
         case .codex:
-            return LanguageManager.tr("ChatGPT 凭据由 Codex CLI 管理，请重新读取本机登录态")
+            return LanguageManager.tr("ChatGPT 账号请使用读取本机方式添加")
         case .minimaxCode:
             return LanguageManager.tr("MiniMax Code 凭据由客户端管理，请重新读取本机登录态")
         case .aStudio:
@@ -6799,7 +6785,7 @@ final class KimiCodeBarModel: ObservableObject {
             return cred.email
         }
         if account.provider == .codex, let cred = account.codexCredential {
-            return cred.email ?? "ChatGPT"
+            return cred.displayName
         }
         if account.provider == .minimaxCode {
             return "MiniMax Code"
@@ -7021,48 +7007,43 @@ final class KimiCodeBarModel: ObservableObject {
         return nil
     }
 
-    /// 从本机 Codex CLI 的 auth.json 添加当前 ChatGPT 登录账号。
-    /// 成功返回 nil，失败返回错误描述。读取后会先调一次用量接口验证 token 可用。
-    func addCodexAccount() async -> String? {
-        let credential: CodexCredential
-        do {
-            credential = try CodexAuthStore.load()
-        } catch {
-            return error.localizedDescription
-        }
-
-        switch await codexService.fetchUsage(accessToken: credential.accessToken, accountId: credential.accountId) {
-        case .failure(let error):
-            if case .httpError(let statusCode, _) = error, statusCode == 401 || statusCode == 403 {
-                return LanguageManager.tr("登录态已过期，请在终端重新运行 codex login")
-            }
-            return errorDescription(error)
-        case .success:
-            let store = KimiAccountStore.shared
-            if let existing = store.snapshot.accounts.first(where: {
-                $0.provider == .codex && $0.accountIdentifier == credential.accountId
-            }) {
-                // 已添加过：更新凭证快照（token 可能已被 CLI 轮换）
-                store.updateCodexCredential(id: existing.id, credential: credential)
-                if let email = credential.email, !email.isEmpty {
-                    store.setAlias(id: existing.id, alias: email)
+    /// 只验证勾选的账号。按列表顺序保存成功项，直接采用这次返回的额度，失败项可单独重试。
+    func addCodexAccounts(_ selected: [CodexLocalAccount]) async -> [String: String] {
+        var quotas: [String: CodexQuota] = [:]
+        var failures: [String: String] = [:]
+        await withTaskGroup(of: (CodexLocalAccount, Result<CodexQuota, QuotaError>?).self) { group in
+            for account in selected {
+                group.addTask { [codexService] in
+                    (account, await codexService.fetchUsage(for: account.credential))
                 }
-            } else {
-                store.addAccount(KimiAccount(
-                    id: UUID(),
-                    alias: credential.email,
-                    provider: .codex,
-                    credential: .codex(credential),
-                    accountIdentifier: credential.accountId
-                ))
             }
-            store.ensurePrimaryAccount()
-            let snapshot = store.snapshot
-            accounts = snapshot.accounts
-            primaryAccountID = snapshot.primaryAccountID
-            refresh(showsLoading: false)
-            return nil
+            for await (account, result) in group {
+                switch result {
+                case .success(let quota): quotas[account.id] = quota
+                case .failure(let error): failures[account.id] = errorDescription(error)
+                case nil: failures[account.id] = account.credential.loginHint
+                }
+            }
         }
+        guard !Task.isCancelled, !quotas.isEmpty else { return failures }
+
+        let store = KimiAccountStore.shared
+        for account in selected {
+            guard let quota = quotas[account.id] else { continue }
+            let id = store.saveCodexAccount(account)
+            // 等待其他账号验证期间，后台可能已经拉到了更新的额度。
+            if let latest = accountCodexQuotas[id], latest.updatedAt > quota.updatedAt { continue }
+            cancelAccountFetch(id)
+            accountCodexQuotas[id] = quota
+            accountStates[id] = .loaded
+        }
+        isLoading = !manualRefreshAccountIDs.isEmpty
+        store.ensurePrimaryAccount()
+        let snapshot = store.snapshot
+        accounts = snapshot.accounts
+        primaryAccountID = snapshot.primaryAccountID
+        syncPrimaryCompat()
+        return failures
     }
 
     /// 从 Qoder CN 客户端导入当前登录账号（只持久化其加密 auth 快照）。
@@ -7277,6 +7258,8 @@ final class KimiCodeBarModel: ObservableObject {
 
     private func errorDescription(_ error: QuotaError) -> String {
         switch error {
+        case .providerError(let message):
+            return message
         case .invalidKeyFormat:
             return LanguageManager.tr("API Key 格式错误，应以 sk-kimi- 开头")
         case .invalidURL:
