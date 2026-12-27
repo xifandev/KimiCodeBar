@@ -3289,7 +3289,7 @@ private struct CodexQuotaCard: View {
                     }
                     if let weekly = quota.weekly {
                         AntigravityQuotaBar(
-                            title: languageManager.tr("每周限额"),
+                            title: languageManager.tr("每周已用"),
                             usedPercent: Double(weekly.usedPercent),
                             resetFormatted: weekly.resetTimeFormatted,
                             color: .kimiBlue

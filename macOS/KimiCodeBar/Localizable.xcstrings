@@ -3553,13 +3553,13 @@
         }
       }
     },
-    "每周限额": {
+    "每周已用": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weekly Limit"
+            "value": "Used This Week"
           }
         }
       }
